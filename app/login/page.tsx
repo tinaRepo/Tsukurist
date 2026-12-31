@@ -64,6 +64,9 @@ export default function LoginPage() {
       window.location.replace("/demo");
       return;
     }
+    if (params.get("mode") === "signup") {
+      setMode("signup");
+    }
     if (params.get("deleted") === "1") {
       setMessage({ type: "success", text: "アカウントを削除しました。ご利用ありがとうございました。" });
     }
@@ -358,7 +361,7 @@ export default function LoginPage() {
 
         {mode === "login" && (
           <a href="/demo" className="btn btn-secondary btn-block" style={{ marginTop: 10, textDecoration: "none" }}>
-            ログインせずにデモを試す
+            登録せずにゲストモードで使う
           </a>
         )}
 
