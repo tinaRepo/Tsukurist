@@ -133,6 +133,19 @@ export function paymentFailedEmail(appUrl: string) {
   };
 }
 
+export function trialWillEndEmail(appUrl: string, planLabel: string, trialEndDate: string | null) {
+  const endText = trialEndDate ? `${trialEndDate}に` : "まもなく";
+  return {
+    subject: "【ツクリスト】無料トライアルがまもなく終了します",
+    html: `<div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#1d1d1f">
+      <h2 style="font-weight:600">無料トライアルがまもなく終了します</h2>
+      <p style="line-height:1.8">${esc(planLabel)}の14日間無料トライアルは、${esc(endText)}終了します。終了後は自動で月額料金の課金が始まります。</p>
+      <p style="line-height:1.8">継続しない場合は、トライアル終了前に解約してください。終了前に解約すれば料金はかかりません。</p>
+      <p style="margin:24px 0"><a href="${esc(appUrl)}/pricing" style="display:inline-block;background:#0066cc;color:#fff;text-decoration:none;padding:12px 24px;border-radius:9999px">プランを確認する</a></p>
+      <p style="color:#6e6e73;font-size:12px">ログイン後、プラン画面から解約できます。</p></div>`,
+  };
+}
+
 export function adminAlertEmail(subject: string, detail: string, timestamp: string) {
   return {
     subject: `【ツクリスト障害】${subject}`.replace(/[\r\n]+/g, " ").slice(0, 150),

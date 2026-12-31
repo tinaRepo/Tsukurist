@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 import { Resend } from "resend";
-import { getNoReplyFrom, paymentFailedEmail } from "@/lib/email-templates";
+import { getNoReplyFrom, paymentFailedEmail, trialWillEndEmail } from "@/lib/email-templates";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
@@ -85,7 +85,7 @@ async function applySubscription(admin: SupabaseClient, sub: Stripe.Subscription
         throw new Error(`Unknown priceId: ${priceId}`); // 500を返してStripeに再送させる（環境変数の修正後に回復する）
       }
       await updateSubscriptionProfile(admin, sub, customerId,
-        { plan, stripe_subscription_id: sub.id, subscription_status: "active" });
+        { plan, stripe_subscription_id: sub.id, subscription_status: sub.status });
       break;
     }
     case "past_due":
@@ -135,6 +135,36 @@ async function notifyPaymentFailed(admin: SupabaseClient, customerId: string) {
   // 例外化してWebhookを500にし、Stripeの再送でメール送信をやり直せるようにする
   if (error) throw new Error(`payment failed email could not be sent: ${error.message}`);
   log.info("payment failed email sent", { userId: profile.id });
+}
+
+// 無料トライアル終了3日前の連絡メール（Stripeの customer.subscription.trial_will_end）
+async function notifyTrialWillEnd(admin: SupabaseClient, sub: Stripe.Subscription) {
+  const customerId = customerIdOf(sub.customer);
+  if (!customerId || !process.env.RESEND_API_KEY) return;
+  // 解約予約済みなら課金されないため、終了案内は送らない
+  if (sub.cancel_at_period_end) return;
+  const { data: profile } = await admin
+    .from("user_profiles").select("id").eq("stripe_customer_id", customerId).maybeSingle();
+  if (!profile) return;
+  const { data } = await admin.auth.admin.getUserById(profile.id);
+  const email = data?.user?.email;
+  if (!email) return;
+
+  const plan = getPlanFromPriceId(sub.items.data[0]?.price.id);
+  const planLabel = plan === "premium" ? "プレミアムプラン" : "スタンダードプラン";
+  const trialEnd = sub.trial_end
+    ? new Date(sub.trial_end * 1000).toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric" })
+    : null;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL!;
+  const resend = new Resend(process.env.RESEND_API_KEY);
+  const { error } = await resend.emails.send({
+    from: getNoReplyFrom(),
+    to: email,
+    ...trialWillEndEmail(appUrl, planLabel, trialEnd),
+  });
+  // 例外化してWebhookを500にし、Stripeの再送でメール送信をやり直せるようにする
+  if (error) throw new Error(`trial will end email could not be sent: ${error.message}`);
+  log.info("trial will end email sent", { userId: profile.id, subscriptionId: sub.id });
 }
 
 export const POST = withRequestLog("stripe.webhook", async (request: NextRequest) => {
@@ -198,6 +228,14 @@ export const POST = withRequestLog("stripe.webhook", async (request: NextRequest
       // 解約 → 無料プランに戻す
       case "customer.subscription.deleted": {
         await applySubscription(admin, event.data.object as Stripe.Subscription);
+        break;
+      }
+
+      // 無料トライアル終了3日前 → 終了日と課金開始をメールで連絡
+      case "customer.subscription.trial_will_end": {
+        const sub = event.data.object as Stripe.Subscription;
+        const latest = await retrieveLatest(sub.id, sub);
+        if (latest.status === "trialing") await notifyTrialWillEnd(admin, latest);
         break;
       }
 

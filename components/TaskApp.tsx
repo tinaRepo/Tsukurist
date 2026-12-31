@@ -605,7 +605,7 @@ export default function TaskApp() {
         if (cancelled) return;
         const latest = await fetchMyProfile();
         if (cancelled) return;
-        if (latest && latest.plan !== "free" && ["active", "past_due"].includes(latest.subscription_status ?? "")) {
+        if (latest && latest.plan !== "free" && ["active", "trialing", "past_due"].includes(latest.subscription_status ?? "")) {
           setProfile(latest);
           setCheckoutSync("updated");
           window.history.replaceState({}, "", window.location.pathname);

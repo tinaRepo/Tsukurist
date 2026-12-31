@@ -45,7 +45,7 @@ export const POST = withRequestLog("stripe.sync", async (request: NextRequest) =
       values = {
         plan,
         stripe_subscription_id: subscription.id,
-        subscription_status: "active",
+        subscription_status: subscription.status,
       };
     } else if (subscription.status === "past_due") {
       values = {
@@ -88,6 +88,7 @@ export const POST = withRequestLog("stripe.sync", async (request: NextRequest) =
       subscription_status: values.subscription_status,
       cancel_at_period_end: subscription.cancel_at_period_end,
       current_period_end: subscription.current_period_end,
+      trial_end: subscription.trial_end,
     });
   } catch (error) {
     log.error("Stripe subscription sync error", error);
