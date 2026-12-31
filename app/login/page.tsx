@@ -1,11 +1,34 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { supabase, isValidEmailFormat, DISPLAY_NAME_MAX_LENGTH, PASSWORD_MIN_LENGTH, toJapaneseAuthError } from "@/lib/supabase";
 import ContactModal from "@/components/ContactModal";
 import { GoogleLogo, Icon } from "@/components/TaskShared";
 
 type Mode = "login" | "signup" | "reset";
+
+// Google Identity Services（GIS）でログインすると、Googleのアカウント選択画面に
+// Supabaseのドメイン（〜.supabase.co）ではなく自サイトのドメインが表示される。
+// NEXT_PUBLIC_GOOGLE_CLIENT_ID が未設定の環境では従来のOAuthリダイレクト方式にフォールバックする。
+const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+
+declare global {
+  interface Window {
+    google?: {
+      accounts: {
+        id: {
+          initialize: (config: Record<string, unknown>) => void;
+          renderButton: (el: HTMLElement, options: Record<string, unknown>) => void;
+        };
+      };
+    };
+  }
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
 
 // ログインページ
 export default function LoginPage() {
@@ -19,6 +42,8 @@ export default function LoginPage() {
   const [message, setMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
   const [showContact, setShowContact] = useState(false);
   const [lastProvider, setLastProvider] = useState<string | null>(null);
+  const [gisFailed, setGisFailed] = useState(false);
+  const googleButtonRef = useRef<HTMLDivElement>(null);
 
   const isEmailValid = isValidEmailFormat(email);
   const isPasswordValid = mode === "reset" || (mode === "login" ? password.length > 0 : password.length >= PASSWORD_MIN_LENGTH);
@@ -151,6 +176,71 @@ export default function LoginPage() {
     }
   }
 
+  // GISのコールバック: Googleから受け取ったIDトークンをSupabaseに渡してログインする
+  const handleGoogleCredential = useCallback(async (response: { credential?: string }, nonce: string) => {
+    if (!response.credential) return;
+    try {
+      setLoading(true);
+      const { data, error } = await supabase.auth.signInWithIdToken({
+        provider: "google",
+        token: response.credential,
+        nonce,
+      });
+      if (error) throw error;
+      if (data.session?.access_token) {
+        try {
+          await fetch("/api/auth/last-login-provider", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${data.session.access_token}`,
+            },
+            body: JSON.stringify({ provider: "google" }),
+          });
+        } catch (error) {
+          console.error("failed to save google login provider:", error);
+        }
+      }
+      window.location.href = "/";
+    } catch (e: any) {
+      console.error("google id token sign-in failed", e);
+      setMessage({ type: "error", text: toJapaneseAuthError(e.message ?? "") });
+      setLoading(false);
+    }
+  }, []);
+
+  // GISスクリプトを読み込み、公式ボタンを描画する
+  useEffect(() => {
+    if (!GOOGLE_CLIENT_ID || mode === "reset") return;
+    let cancelled = false;
+    const nonce = crypto.randomUUID();
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.onload = async () => {
+      if (cancelled || !window.google || !googleButtonRef.current) return;
+      window.google.accounts.id.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        nonce: await sha256Hex(nonce),
+        callback: (response: { credential?: string }) => handleGoogleCredential(response, nonce),
+      });
+      googleButtonRef.current.innerHTML = "";
+      window.google.accounts.id.renderButton(googleButtonRef.current, {
+        type: "standard",
+        theme: "outline",
+        size: "large",
+        text: "continue_with",
+        shape: "rectangular",
+        logo_alignment: "left",
+        width: 328,
+        locale: "ja",
+      });
+    };
+    script.onerror = () => { if (!cancelled) setGisFailed(true); };
+    document.head.appendChild(script);
+    return () => { cancelled = true; script.remove(); };
+  }, [mode, handleGoogleCredential]);
+
   async function handleOAuth(provider: "google" | "twitter") {
     try {
       setLoading(true);
@@ -210,7 +300,11 @@ export default function LoginPage() {
           <>
             <div style={{ marginBottom: 20 }}>
               <div style={{ position: "relative" }}>
-                <OAuthButton onClick={() => handleOAuth("google")} disabled={loading} label="Googleで続ける" />
+                {GOOGLE_CLIENT_ID && !gisFailed ? (
+                  <div ref={googleButtonRef} style={{ display: "flex", justifyContent: "center", minHeight: 44 }} />
+                ) : (
+                  <OAuthButton onClick={() => handleOAuth("google")} disabled={loading} label="Googleで続ける" />
+                )}
                 {lastProvider === "google" && mode === "login" && (
                   <span style={{
                     position: "absolute", top: -8, right: -8,
