@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/lib/seo";
 import { GUIDE_PAGES } from "@/lib/guide-pages";
 import { TOOLS } from "@/lib/tools";
+import { USE_CASES } from "@/lib/use-cases";
 
 export default function sitemap(): MetadataRoute.Sitemap {
     const publicPages = [
@@ -9,6 +10,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
         ["/about", 0.6],
         ["/guide", 0.7],
         ["/tools", 0.7],
+        ["/use-cases", 0.7],
         ["/terms", 0.3],
         ["/privacy", 0.3],
         ["/tokusho", 0.3],
@@ -27,6 +29,11 @@ export default function sitemap(): MetadataRoute.Sitemap {
         })),
         ...TOOLS.map(t => ({
             url: `${SITE_URL}/tools/${t.slug}`,
+            changeFrequency: "monthly" as const,
+            priority: 0.7,
+        })),
+        ...USE_CASES.map(u => ({
+            url: `${SITE_URL}/use-cases/${u.slug}`,
             changeFrequency: "monthly" as const,
             priority: 0.7,
         })),
