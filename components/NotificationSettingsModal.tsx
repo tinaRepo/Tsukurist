@@ -32,6 +32,9 @@ export default function NotificationSettingsModal({ open, onClose, userId, onlin
             <p className="text-meta" style={{ marginTop: 4, fontSize: 13 }}>
               通知を受け取る端末と、納期のお知らせを設定できます。
             </p>
+            <p className="text-meta" style={{ marginTop: 2, fontSize: 12 }}>
+              変更は自動で保存されます（保存ボタンはありません）。
+            </p>
           </div>
           <button onClick={onClose} className="icon-btn" aria-label="通知設定を閉じる"
             style={{ background: "var(--surface)", border: "1px solid var(--border-soft)", color: "var(--fg)", width: 36, height: 36 }}>

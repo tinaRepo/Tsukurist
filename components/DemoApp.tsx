@@ -618,6 +618,7 @@ export default function DemoApp({ returnPath, onBack }: {
         hasUnreadRelease={notifications.hasUnreadRelease}
         loading={notifications.loading}
         onMarkAnnouncementRead={notifications.markAnnouncementRead}
+        onMarkAllAnnouncementsRead={notifications.markAllAnnouncementsRead}
         onMarkReleasesRead={notifications.markReleasesRead}
       />
     </div>

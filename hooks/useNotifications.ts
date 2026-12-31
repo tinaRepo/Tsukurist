@@ -41,6 +41,7 @@ export type UseNotificationsResult = {
   unreadCount: number;
   refetch: () => Promise<void>;
   markAnnouncementRead: (id: string) => Promise<void>;
+  markAllAnnouncementsRead: (ids: string[]) => Promise<void>;
   markReleasesRead: () => Promise<void>;
 };
 
@@ -200,6 +201,18 @@ export function useNotifications(
     });
   }, []);
 
+  // 未読のお知らせをまとめて既読にする（「すべて既読」ボタン用）
+  const markAllAnnouncementsRead = useCallback(async (ids: string[]) => {
+    const uid = userIdRef.current;
+    if (!uid || ids.length === 0) return;
+    const { error } = await supabase.from("user_notification_status").upsert(
+      ids.map(id => ({ user_id: uid, announcement_id: id, is_read: true })),
+      { onConflict: "user_id,announcement_id" }
+    );
+    if (error) throw error;
+    setReadAnnouncementIds(prev => new Set([...prev, ...ids]));
+  }, []);
+
   const markReleasesRead = useCallback(async () => {
     const uid = userIdRef.current;
     if (!uid || releases.length === 0) return;
@@ -220,6 +233,7 @@ export function useNotifications(
     unreadCount,
     refetch: fetchAll,
     markAnnouncementRead,
+    markAllAnnouncementsRead,
     markReleasesRead,
   };
 }

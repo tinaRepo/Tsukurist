@@ -6,8 +6,10 @@ export const NOTIFY_DAYS_MAX = 30;
 // 全体設定で選べる「納期の何日前」（0 = 当日）
 export const NOTIFY_DAY_OPTIONS = [0, 1, 2, 3, 4, 5, 6, 7, 14] as const;
 
-// 既定値（従来の「7日以内は毎日」と同じ）。DBの default と同じ値
-export const DEFAULT_NOTIFY_DAYS: readonly number[] = [0, 1, 2, 3, 4, 5, 6, 7];
+// 既定値（新規ユーザー・未設定ユーザーのみ。保存済みの設定は変更しない）。
+// 従来は「7日以内は毎日」だったが、通知が多すぎるため 7日前・3日前・前日・当日に絞った。
+// DB側の default もマイグレーションで同じ値にそろえること。
+export const DEFAULT_NOTIFY_DAYS: readonly number[] = [0, 1, 3, 7];
 
 // タスク個別リマインドで選べる「納期の何日前」
 export const TASK_REMIND_OPTIONS = [0, 1, 2, 3, 5, 7, 14, 30] as const;

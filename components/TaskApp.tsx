@@ -31,6 +31,7 @@ import {
 } from "@/lib/offline-tasks";
 import { TagPicker, TagManagerModal } from "./TagPicker";
 import { TASK_REMIND_OPTIONS, formatDaysBefore } from "@/lib/notify";
+import { buildCsv } from "@/lib/csv";
 const NotificationsModal = dynamic(() => import("./NotificationsModal"), { ssr: false });
 const NotificationSettingsModal = dynamic(() => import("./NotificationSettingsModal"), { ssr: false });
 const ContactModal = dynamic(() => import("./ContactModal"), { ssr: false });
@@ -932,6 +933,50 @@ export default function TaskApp() {
     setPendingImageType("preview");
     setShowForm(true);
   }
+  // 詳細モーダルから複製: 新規登録フォームに内容を引き継ぐ（画像は引き継がない）。
+  // 依頼日は今日、納期・提出日はリセットし、タグは引き継ぐ。
+  function openDuplicate(t: Task) {
+    setForm({
+      title: t.title, assigneeName: t.assignee_name, contact: t.contact ?? "",
+      ordered_at: todayLocal(), deadline: "", price: t.price?.toString() ?? "",
+      currency: t.currency, status: "pending", submission_date: "", notes: t.notes ?? "",
+      tagIds: t.tag_ids ?? [],
+      remindBefore: t.remind_before_days == null ? "" : String(t.remind_before_days),
+    });
+    setEditId(null);
+    setNewTaskId(crypto.randomUUID());
+    setPendingImages([]);
+    setPendingImageType("preview");
+    setShowForm(true);
+    setDetailId(null);
+  }
+
+  // 絞り込み済みリスト（表示上限ではなく全件）をCSVでダウンロードする
+  function handleExportCsv() {
+    const statusLabel = (status: TaskStatus) =>
+      STATUSES.find(s => s.key === status)?.label ?? status;
+    const rows: (string | number | null)[][] = [
+      ["件名", "依頼先名", "SNS/連絡先", "ステータス", "依頼日", "納期", "提出日", "金額", "通貨", "タグ", "リマインド", "メモ"],
+      ...filtered.map(t => [
+        t.title, t.assignee_name, t.contact ?? "", statusLabel(t.status),
+        t.ordered_at ?? "", t.deadline ?? "", t.submission_date ?? "",
+        t.price ?? null, t.currency,
+        tagsOf(t).map(tag => tag.name).join(" / "),
+        t.remind_before_days == null ? "" : `納期の${formatDaysBefore(t.remind_before_days)}`,
+        t.notes ?? "",
+      ]),
+    ];
+    const blob = new Blob([buildCsv(rows)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `tsukurist-tasks-${todayLocal()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
   function openEdit(t: Task) {
     setForm({
       title: t.title, assigneeName: t.assignee_name, contact: t.contact ?? "", ordered_at: t.ordered_at ?? "",
@@ -1395,7 +1440,11 @@ export default function TaskApp() {
       <TaskSearchBar search={search} tags={tags} />
 
       {/* 表示切替（リスト / カレンダー） */}
-      <div className="container row" style={{ justifyContent: "flex-end", paddingTop: 12 }}>
+      <div className="container row" style={{ justifyContent: "flex-end", paddingTop: 12, gap: 8, flexWrap: "wrap" }}>
+        <button onClick={handleExportCsv} disabled={filtered.length === 0}
+          className="btn btn-secondary btn-sm" title="絞り込み結果をCSVでダウンロード">
+          CSVエクスポート（{filtered.length}件）
+        </button>
         <div className="seg" role="group" aria-label="表示形式">
           <button className={view === "list" ? "on" : ""} aria-pressed={view === "list"} onClick={() => changeView("list")}>リスト</button>
           <button
@@ -1516,6 +1565,7 @@ export default function TaskApp() {
             <div className="modal-footer">
               <div className="row" style={{ gap: 10, marginTop: 16 }}>
                 <button onClick={() => openEdit(detailItem)} className="btn btn-primary" style={{ flex: 1 }}>編集</button>
+                <button onClick={() => openDuplicate(detailItem)} className="btn btn-secondary" style={{ flex: 1 }}>複製</button>
                 <button onClick={() => setDeleteConfirm(detailItem.id)} className="btn btn-danger" style={{ flex: 1 }}>削除</button>
               </div>
             </div>
@@ -2000,6 +2050,7 @@ export default function TaskApp() {
         hasUnreadRelease={notifications.hasUnreadRelease}
         loading={notifications.loading}
         onMarkAnnouncementRead={notifications.markAnnouncementRead}
+        onMarkAllAnnouncementsRead={notifications.markAllAnnouncementsRead}
         onMarkReleasesRead={notifications.markReleasesRead}
       />
 
