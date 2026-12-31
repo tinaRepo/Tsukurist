@@ -24,8 +24,10 @@
   border-bottom-color: var(--border-on-inverse);
 }
 
+/* ヘッダー幅は全公開ページで統一する（本文・パンくずの720pxとは別）。
+   ページごとに幅が違うと、遷移時にロゴとナビの位置が横にずれて見えるため。 */
 .site-header-inner {
-  max-width: 720px;
+  max-width: var(--container-max);
   margin: 0 auto;
   padding: 0 16px;
   min-height: 52px;
@@ -33,11 +35,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-/* LPなど、本文が広いページ用 */
-.site-header-inner.wide {
-  max-width: 980px;
 }
 
 .site-header-logo {
