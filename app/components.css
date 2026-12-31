@@ -705,25 +705,44 @@
   }
 }
 
-/* global-nav: 真っ黒の細いバー */
+/* global-nav: 真っ黒の細いバー。
+   内側の幅・ロゴサイズは公開ページの SiteHeader（980px中央寄せ・16px）に揃える。
+   ページ種別で幅が違うと、遷移時にロゴの位置が横にずれて見えるため。 */
 .app-header {
   background: var(--surface-black);
-  padding: 14px 32px;
+}
+
+.app-header-inner {
+  max-width: var(--container-max);
+  margin: 0 auto;
+  padding: 8px 24px;
+  min-height: 52px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px 16px;
 }
 
 .app-header .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   color: var(--fg-on-inverse);
+}
+
+.app-header .brand-logo {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
 }
 
 .app-header .tagline {
   color: var(--muted-on-inverse);
   font-size: 11px;
-  margin-top: 3px;
+  line-height: 1.2;
 }
 
 .stat-block {
@@ -758,12 +777,12 @@
     padding: 18px 18px 14px;
   }
 
-  .app-header {
-    padding: 12px 16px;
+  .app-header-inner {
+    padding: 10px 16px;
     align-items: flex-start;
   }
 
-  .app-header>.row {
+  .app-header-inner>.row {
     width: 100%;
     min-width: 0;
     justify-content: space-between;
@@ -783,7 +802,7 @@
     margin-left: auto;
   }
 
-  .app-header>.row>.row {
+  .app-header-inner>.row>.row {
     gap: 8px !important;
   }
 
@@ -1158,10 +1177,44 @@
   gap: 12px;
 }
 
+/* 料金ページ用: 内側の幅・ロゴは公開ページ／アプリ画面ヘッダーに揃える */
+.doc-header-inner {
+  width: 100%;
+  max-width: var(--container-max);
+  margin: 0 auto;
+  padding: 0 24px;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.doc-header-logo {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  color: var(--fg-on-inverse);
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
 .doc-header .title {
   color: var(--fg-on-inverse);
   font-size: 17px;
   font-weight: 600;
+}
+
+/* 内側ラッパーがある場合は高さ・余白をラッパー側で持つ（管理画面等の従来表示は不変） */
+.doc-header:has(.doc-header-inner) {
+  padding: 0;
+}
+
+@media (max-width: 600px) {
+  .doc-header-inner {
+    padding: 0 16px;
+  }
 }
 
 .doc-back-btn {

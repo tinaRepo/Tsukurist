@@ -250,9 +250,10 @@ export default function DemoApp({ returnPath, onBack }: {
 
       {/* Header */}
       <header className="app-header">
+        <div className="app-header-inner">
         <div className="brand">
-          <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-0.01em" }}>ツクリスト</div>
-          <div className="tagline">納期管理</div>
+          <span className="brand-logo">ツクリスト</span>
+          <span className="tagline">納期管理</span>
         </div>
         <div className="row demo-header-actions" style={{ gap: 16, flexWrap: "wrap" }}>
           <div className="row" style={{ gap: 16 }}>
@@ -302,6 +303,7 @@ export default function DemoApp({ returnPath, onBack }: {
             )}
           </div>
         </div>
+      </div>
       </header>
 
       <TaskSearchBar search={search} />
