@@ -32,6 +32,12 @@ import {
 import { TagPicker, TagManagerModal } from "./TagPicker";
 import { TASK_REMIND_OPTIONS, formatDaysBefore } from "@/lib/notify";
 import { buildCsv } from "@/lib/csv";
+import {
+  loadGuestTasks, saveGuestTasks, clearGuestTasks,
+  guestImageCount, guestImageToFile,
+  isGuestImportDismissed, dismissGuestImport,
+  type GuestTask,
+} from "@/lib/guest-tasks";
 const NotificationsModal = dynamic(() => import("./NotificationsModal"), { ssr: false });
 const NotificationSettingsModal = dynamic(() => import("./NotificationSettingsModal"), { ssr: false });
 const ContactModal = dynamic(() => import("./ContactModal"), { ssr: false });
@@ -376,6 +382,12 @@ export default function TaskApp() {
   const [unlinking, setUnlinking] = useState(false);
   const [linking, setLinking] = useState(false);
   const [showLogoutWarning, setShowLogoutWarning] = useState(false);
+  // ゲストモードで作ったデータの取り込み確認
+  const [guestImportTasks, setGuestImportTasks] = useState<GuestTask[] | null>(null);
+  const [guestImporting, setGuestImporting] = useState(false);
+  const [guestImportError, setGuestImportError] = useState<string | null>(null);
+  const [guestDeleteAfterImport, setGuestDeleteAfterImport] = useState(true);
+  const guestImportCheckedFor = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -650,6 +662,87 @@ export default function TaskApp() {
     void confirmSubscription();
     return () => { cancelled = true; };
   }, [user]);
+
+  // ログイン後、ゲストデータが残っていれば取り込むか確認する（勝手に取り込まない）
+  useEffect(() => {
+    if (!user || loading || guestImportCheckedFor.current === user.id) return;
+    guestImportCheckedFor.current = user.id;
+    const { tasks: guestTasks } = loadGuestTasks();
+    if (guestTasks.length === 0) return;
+    if (isGuestImportDismissed(user.id, guestTasks)) return;
+    setGuestImportTasks(guestTasks);
+  }, [user, loading]);
+
+  async function handleGuestImport() {
+    if (!user || !guestImportTasks || guestImporting) return;
+    setGuestImporting(true);
+    setGuestImportError(null);
+    const remaining = [...guestImportTasks];
+    let importedImages = 0;
+    let failedImages = 0;
+    try {
+      for (const guestTask of guestImportTasks) {
+        const created = await createTask({
+          title: guestTask.title,
+          assignee_name: guestTask.assignee_name,
+          contact: guestTask.contact ?? null,
+          ordered_at: guestTask.ordered_at ?? null,
+          deadline: guestTask.deadline ?? null,
+          price: guestTask.price ?? null,
+          currency: "JPY",
+          status: guestTask.status,
+          submission_date: guestTask.submission_date ?? null,
+          notes: guestTask.notes ?? null,
+          remind_before_days: null,
+        }, crypto.randomUUID());
+        for (const image of guestTask.images) {
+          try {
+            await uploadImage(created.id, guestImageToFile(image), image.imageType, plan);
+            importedImages += 1;
+          } catch (error) {
+            // 画像だけ失敗してもタスク取り込みは続行する（プラン上限など）
+            failedImages += 1;
+            console.error("ゲスト画像の取り込みに失敗しました", error);
+          }
+        }
+        // 取り込めた分はゲスト側から外す。途中で失敗しても再試行で重複しない
+        remaining.splice(remaining.findIndex(t => t.id === guestTask.id), 1);
+        try { saveGuestTasks(remaining); } catch { /* 次回確認で再表示される */ }
+        setGuestImportTasks([...remaining]);
+      }
+      if (guestDeleteAfterImport) {
+        try { clearGuestTasks(); } catch { /* 無視 */ }
+      } else {
+        // 残す場合は、同じ内容で再度確認が出ないようにする
+        dismissGuestImport(user.id, guestImportTasks);
+        try { saveGuestTasks(guestImportTasks); } catch { /* 無視 */ }
+      }
+      setGuestImportTasks(null);
+      if (failedImages > 0) {
+        alert(`タスクを取り込みました。画像${failedImages}枚は取り込めませんでした（プランの画像上限などの可能性があります）。取り込めた画像は${importedImages}枚です。`);
+      }
+      await load();
+    } catch (error) {
+      console.error("ゲストデータの取り込みに失敗しました", error);
+      setGuestImportError("取り込みの途中で失敗しました。取り込めた分は反映済みで、残りはゲストデータに残っています。もう一度お試しください。");
+      await load();
+    } finally {
+      setGuestImporting(false);
+    }
+  }
+
+  function handleGuestImportDismiss() {
+    if (user && guestImportTasks) dismissGuestImport(user.id, guestImportTasks);
+    setGuestImportTasks(null);
+    setGuestImportError(null);
+  }
+
+  function handleGuestImportDelete() {
+    if (!window.confirm("ゲストデータをすべて削除しますか？この操作は元に戻せません。")) return;
+    try { clearGuestTasks(); } catch { /* 無視 */ }
+    setGuestImportTasks(null);
+    setGuestImportError(null);
+  }
 
   const notifications = useNotifications(
     user?.id ?? null,
@@ -2023,6 +2116,47 @@ export default function TaskApp() {
                     ? (pendingImages.length > 0 && !editId ? `登録・画像アップロード中…` : "保存中…")
                     : editId ? "更新する" : pendingImages.length > 0 ? `登録する（画像${pendingImages.length}枚）` : "登録する"
                   }
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ゲストデータの取り込み確認 */}
+      {guestImportTasks && guestImportTasks.length > 0 && (
+        <div className="modal-overlay">
+          <div role="dialog" aria-modal="true" aria-label="ゲストデータの取り込み確認" className="modal-compact" style={{ maxWidth: 420 }}>
+            <div style={{ fontWeight: 600, fontSize: 17, marginBottom: 10 }}>ゲストモードのデータを引き継ぎますか？</div>
+            <div style={{ color: "var(--fg-2)", fontSize: 14, lineHeight: 1.8, marginBottom: 16 }}>
+              このブラウザのゲストモードに、タスク{guestImportTasks.length}件
+              {guestImageCount(guestImportTasks) > 0 && <>と画像{guestImageCount(guestImportTasks)}枚</>}
+              が保存されています。アカウントに取り込むと、通知や端末間同期も使えるようになります。
+              画像はプランの上限（{plan === "premium" ? "無制限" : `${PLAN_LIMITS[plan].imageLimit}枚`}）の範囲で取り込みます。
+            </div>
+            <label className="row" style={{ gap: 8, fontSize: 14, marginBottom: 16, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={guestDeleteAfterImport}
+                onChange={e => setGuestDeleteAfterImport(e.target.checked)}
+              />
+              取り込み後にゲストデータを削除する
+            </label>
+            {guestImportError && (
+              <div role="alert" style={{ color: "var(--danger)", fontSize: 13, lineHeight: 1.7, marginBottom: 16 }}>
+                {guestImportError}
+              </div>
+            )}
+            <div style={{ display: "grid", gap: 10 }}>
+              <button onClick={handleGuestImport} disabled={guestImporting || !isOnline} className="btn btn-primary">
+                {guestImporting ? "取り込み中…" : "アカウントに取り込む"}
+              </button>
+              <div className="row" style={{ gap: 10 }}>
+                <button onClick={handleGuestImportDismiss} disabled={guestImporting} className="btn btn-secondary" style={{ flex: 1 }}>
+                  今はしない
+                </button>
+                <button onClick={handleGuestImportDelete} disabled={guestImporting} className="btn btn-danger" style={{ flex: 1 }}>
+                  ゲストデータを削除
                 </button>
               </div>
             </div>

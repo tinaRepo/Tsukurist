@@ -11,6 +11,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
         ["/guide", 0.7],
         ["/tools", 0.7],
         ["/use-cases", 0.7],
+        ["/demo", 0.8],
         ["/terms", 0.3],
         ["/privacy", 0.3],
         ["/tokusho", 0.3],
