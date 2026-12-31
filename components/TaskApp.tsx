@@ -24,7 +24,8 @@ import {
 } from "./TaskShared";
 import { TaskSearchBar } from "./TaskSearchBar";
 import {
-  acknowledgeOfflineChange, applyOfflineChanges, clearOfflineUserData, isNetworkUnavailable, listOfflineChanges,
+  acknowledgeOfflineChange, applyOfflineChanges, clearOfflineChanges, clearOfflineUserData, isNetworkUnavailable,
+  isPermanentSyncError, listOfflineChanges,
   readOfflineSnapshot, saveOfflineChange, saveOfflineSnapshot,
   type OfflineSnapshot, type OfflineTaskChange,
 } from "@/lib/offline-tasks";
@@ -328,7 +329,7 @@ export default function TaskApp() {
   const [pendingChangesCount, setPendingChangesCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [offlineMessage, setOfflineMessage] = useState<string | null>(null);
-  const syncingChanges = useRef<Promise<void> | null>(null);
+  const syncingChanges = useRef<Promise<number> | null>(null);
   const loadRef = useRef<() => Promise<void>>(async () => { });
   const loadSequence = useRef(0);
   const taskOverrides = useRef(new Map<string, Task | null>());
@@ -437,28 +438,56 @@ export default function TaskApp() {
     const syncPromise = (async () => {
       const changes = pendingChanges ?? await listOfflineChanges(userId);
       setPendingChangesCount(changes.length);
+      let skipped = 0;
       for (const change of changes) {
-        if (change.action === "delete") {
-          await deleteTask(change.taskId);
-        } else if (change.values) {
-          if (change.action === "create") {
-            await upsertOfflineTask(change.taskId, change.values);
-          } else {
-            await updateTask(change.taskId, change.values);
+        try {
+          if (change.action === "delete") {
+            await deleteTask(change.taskId);
+          } else if (change.values) {
+            if (change.action === "create") {
+              await upsertOfflineTask(change.taskId, change.values);
+            } else {
+              await updateTask(change.taskId, change.values);
+            }
+            await setTaskTags(change.taskId, change.tagIds ?? []);
           }
-          await setTaskTags(change.taskId, change.tagIds ?? []);
+        } catch (error) {
+          // 恒久的エラー（対象が削除済み・制約違反など）はその変更だけ破棄して残りを続行する。
+          // 1件の失敗で後続の変更が永久に同期できなくなるのを防ぐ。
+          if (!isPermanentSyncError(error)) throw error;
+          skipped += 1;
+          console.error("同期できない変更を破棄しました", { taskId: change.taskId, action: change.action, error });
         }
         await acknowledgeOfflineChange(userId, change.taskId, change.createdAt);
         setPendingChangesCount(count => Math.max(0, count - 1));
       }
-      setOfflineMessage(null);
+      if (skipped > 0) {
+        setOfflineMessage(`同期できない変更が${skipped}件あったため破棄しました（対象のタスクやタグが削除されている可能性があります）。`);
+      } else {
+        setOfflineMessage(null);
+      }
+      return skipped;
     })();
     syncingChanges.current = syncPromise;
     try {
-      await syncPromise;
+      return await syncPromise;
     } finally {
       setSyncing(false);
       if (syncingChanges.current === syncPromise) syncingChanges.current = null;
+    }
+  }
+
+  async function handleDiscardPendingChanges() {
+    if (!user || pendingChangesCount === 0) return;
+    if (!window.confirm(`同期待ちの変更${pendingChangesCount}件を破棄しますか？\n破棄した変更はサーバーに反映されず、表示はサーバーの状態に戻ります。`)) return;
+    try {
+      await clearOfflineChanges(user.id);
+      setPendingChangesCount(0);
+      setOfflineMessage("同期待ちの変更を破棄しました。");
+      await load();
+    } catch (error) {
+      console.error("同期待ちの変更を破棄できませんでした", error);
+      alert("同期待ちの変更を破棄できませんでした。もう一度お試しください。");
     }
   }
 
@@ -499,8 +528,9 @@ export default function TaskApp() {
 
     try {
       let syncSucceeded = true;
+      let skippedChanges = 0;
       try {
-        if (changes.length > 0) await syncOfflineChanges(userId, changes);
+        if (changes.length > 0) skippedChanges = await syncOfflineChanges(userId, changes) ?? 0;
       } catch (error) {
         syncSucceeded = false;
         console.error("オフライン変更の同期に失敗しました", error);
@@ -556,7 +586,7 @@ export default function TaskApp() {
       setTags(serverTags);
       setImageCount(visibleTasks.reduce((sum, task) => sum + (task.images?.length ?? 0), 0));
       setPendingChangesCount(remainingChanges.length);
-      if (syncSucceeded && remainingChanges.length === 0) setOfflineMessage(null);
+      if (syncSucceeded && remainingChanges.length === 0 && skippedChanges === 0) setOfflineMessage(null);
       setLoading(false);
       setLoadingRemainingTasks(false);
 
@@ -769,6 +799,42 @@ export default function TaskApp() {
 
   async function handleLogout() {
     if (!isOnline) return;
+    const userId = user?.id;
+    if (userId) {
+      // 同期待ちの変更はログアウトで破棄されるため、事前に確認する
+      let pendingCount = pendingChangesCount;
+      try {
+        pendingCount = (await listOfflineChanges(userId)).length;
+      } catch { /* 件数取得に失敗しても表示中の件数で判定する */ }
+      if (pendingCount > 0 && !window.confirm(
+        `同期待ちの変更が${pendingCount}件あります。ログアウトするとこの端末のデータと一緒に破棄され、サーバーには反映されません。\nログアウトしますか？`
+      )) return;
+
+      // この端末のPush購読を解除する（他の端末の購読は残す）。
+      // 残すとログアウト後も通知が届き、次にログインした別ユーザーへ購読が引き継がれてしまう。
+      try {
+        if ("serviceWorker" in navigator && "PushManager" in window) {
+          const registration = await navigator.serviceWorker.getRegistration("/");
+          const subscription = await registration?.pushManager.getSubscription();
+          if (subscription) {
+            const { error } = await supabase.from("push_subscriptions").delete()
+              .eq("user_id", userId).eq("endpoint", subscription.endpoint);
+            if (error) throw error;
+            await subscription.unsubscribe();
+          }
+        }
+      } catch (error) {
+        console.error("Push購読の解除に失敗しました", error);
+      }
+
+      // オフラインSnapshotと同期待ち変更をこの端末から消す
+      try {
+        await clearOfflineUserData(userId);
+        setPendingChangesCount(0);
+      } catch (error) {
+        console.error("オフラインデータの消去に失敗しました", error);
+      }
+    }
     await supabase.auth.signOut();
     window.location.href = "/login";
   }
@@ -1285,10 +1351,17 @@ export default function TaskApp() {
               {!isOnline && pendingChangesCount === 0 && "同期前の変更はありません。"}
               {offlineMessage ? ` ${offlineMessage}` : ""}
             </span>
-            {isOnline && pendingChangesCount > 0 && (
-              <button onClick={() => void load()} disabled={syncing} className="btn btn-secondary btn-sm">
-                {syncing ? "同期中…" : "今すぐ同期"}
-              </button>
+            {pendingChangesCount > 0 && (
+              <span className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                {isOnline && (
+                  <button onClick={() => void load()} disabled={syncing} className="btn btn-secondary btn-sm">
+                    {syncing ? "同期中…" : "今すぐ同期"}
+                  </button>
+                )}
+                <button onClick={() => void handleDiscardPendingChanges()} disabled={syncing} className="btn btn-secondary btn-sm">
+                  同期待ちを破棄
+                </button>
+              </span>
             )}
           </div>
         </div>

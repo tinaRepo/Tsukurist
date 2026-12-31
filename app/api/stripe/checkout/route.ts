@@ -51,23 +51,36 @@ export const POST = withRequestLog("stripe.checkout", async (request: NextReques
     // プロフィールにサブスクIDが残っている場合も対象外にする（安全側）。
     let trialEligible = !profile?.stripe_subscription_id;
     if (customerId) {
-      const existing = await stripe.subscriptions.list({
-        customer: customerId, status: "all", limit: 100,
-      });
-      if (existing.data.some(s => ["active", "trialing", "past_due", "unpaid"].includes(s.status))) {
-        // プラン表示が無料でも有効なサブスクが残っていれば二重契約になるため止める
-        log.warn("checkout blocked: active subscription exists", { customerId });
-        return NextResponse.json({ error: "already_subscribed" }, { status: 400 });
+      // Stripe側の実状態で二重契約を弾く（プロフィールのplan表示が遅れていても止める）。
+      // 解約済み（canceled / incomplete_expired）のみなら再申し込み可。
+      // incomplete / paused も契約が生きているため対象に含める。
+      const blockingStatuses = ["active", "trialing", "past_due", "unpaid", "incomplete", "paused"];
+      let hasHistory = false;
+      let startingAfter: string | undefined;
+      for (;;) {
+        const existing = await stripe.subscriptions.list({
+          customer: customerId, status: "all", limit: 100,
+          ...(startingAfter ? { starting_after: startingAfter } : {}),
+        });
+        if (existing.data.length > 0) hasHistory = true;
+        const blocking = existing.data.find(s => blockingStatuses.includes(s.status));
+        if (blocking) {
+          log.warn("checkout blocked: active subscription exists", { customerId, status: blocking.status });
+          return NextResponse.json({ error: "already_subscribed" }, { status: 400 });
+        }
+        if (!existing.has_more || existing.data.length === 0) break;
+        startingAfter = existing.data[existing.data.length - 1].id;
       }
-      if (existing.data.length > 0) trialEligible = false;
+      if (hasHistory) trialEligible = false;
     }
 
     // Stripeカスタマーがなければ作成
     if (!customerId) {
+      // 冪等性キー（ユーザーID由来）で、同時リクエストや再試行でも顧客が重複作成されないようにする
       const customer = await stripe.customers.create({
         email: user.email,
         metadata: { supabase_user_id: user.id },
-      });
+      }, { idempotencyKey: `tsukurist-customer-${user.id}` });
       customerId = customer.id;
       customerLinkPromise = (async () => {
         const { error } = await admin
