@@ -28,12 +28,13 @@ type Props = {
   hasUnreadRelease: boolean;
   loading: boolean;
   onMarkAnnouncementRead: (id: string) => Promise<void> | void;
+  onMarkAllAnnouncementsRead?: (ids: string[]) => Promise<void> | void;
   onMarkReleasesRead: () => Promise<void> | void;
 };
 
 export default function NotificationsModal({
   open, onClose, announcements, releases, unreadAnnouncementIds, hasUnreadRelease,
-  loading, onMarkAnnouncementRead, onMarkReleasesRead,
+  loading, onMarkAnnouncementRead, onMarkAllAnnouncementsRead, onMarkReleasesRead,
 }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>("announcements");
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<Announcement | null>(null);
@@ -75,6 +76,21 @@ export default function NotificationsModal({
     }
   }
 
+  const [markingAllRead, setMarkingAllRead] = useState(false);
+  async function handleMarkAllRead() {
+    if (!onMarkAllAnnouncementsRead || unreadAnnouncementIds.size === 0) return;
+    setMarkingAllRead(true);
+    try {
+      await onMarkAllAnnouncementsRead(Array.from(unreadAnnouncementIds));
+      if (hasUnreadRelease) await onMarkReleasesRead();
+    } catch (error) {
+      console.error("mark all read error:", error);
+      alert("既読にできませんでした。通信状態を確認して、もう一度お試しください。");
+    } finally {
+      setMarkingAllRead(false);
+    }
+  }
+
   function formatDate(s: string) {
     return new Date(s).toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric" });
   }
@@ -102,10 +118,18 @@ export default function NotificationsModal({
                 </span>
               )}
             </div>
+            <span className="row" style={{ gap: 8 }}>
+              {totalUnreadCount > 0 && onMarkAllAnnouncementsRead && (
+                <button onClick={() => void handleMarkAllRead()} disabled={markingAllRead}
+                  className="btn btn-secondary btn-sm">
+                  {markingAllRead ? "処理中…" : "すべて既読"}
+                </button>
+              )}
             <button onClick={onClose} className="icon-btn"
               style={{ background: "var(--surface)", border: "1px solid var(--border-soft)", color: "var(--fg)", width: 32, height: 32 }}>
               <Icon name="close" size={14} />
             </button>
+            </span>
           </div>
 
           <div className="row" style={{ gap: 4, margin: "16px 0 0", background: "var(--surface)", borderRadius: "var(--radius-md)", padding: 4 }}>
