@@ -201,8 +201,11 @@ export default function PricingPage() {
   return (
     <div style={{ minHeight: "100vh", background: "var(--surface)" }}>
       <header className="doc-header">
-        <button onClick={() => window.location.href = "/"} className="doc-back-btn"><Icon name="arrowLeft" size={14} /> 戻る</button>
-        <span className="title">プランを選択</span>
+        <div className="doc-header-inner">
+          <a href="/" className="doc-header-logo">ツクリスト</a>
+          <button onClick={() => window.location.href = "/"} className="doc-back-btn"><Icon name="arrowLeft" size={14} /> 戻る</button>
+          <span className="title">プランを選択</span>
+        </div>
       </header>
 
       <main className="container-narrow" style={{ padding: "40px 20px 80px" }}>

@@ -1202,14 +1202,11 @@ export default function TaskApp() {
 
       {/* Header */}
       <header className="app-header">
+        <div className="app-header-inner">
         <div className="brand">
-          <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-0.01em" }}>ツクリスト</div>
-          <div className="tagline">納期管理</div>
-          {profile && (
-            <div style={{ marginTop: 6 }}>
-              <PlanBadge plan={profile.plan} />
-            </div>
-          )}
+          <span className="brand-logo">ツクリスト</span>
+          <span className="tagline">納期管理</span>
+          {profile && <PlanBadge plan={profile.plan} />}
         </div>
 
         <div className="row" style={{ gap: 16, flexWrap: "wrap" }}>
@@ -1357,6 +1354,7 @@ export default function TaskApp() {
             )}
           </div>
         </div>
+      </div>
       </header>
 
       {checkoutSync && (
