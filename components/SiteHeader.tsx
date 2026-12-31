@@ -13,14 +13,17 @@ const NAV = [
   { key: "tools", href: "/tools", label: "無料ツール" },
 ] as const;
 
-export default function SiteHeader({ current, wide = false, dark = false }: {
-  current?: "guide" | "tools"; wide?: boolean; dark?: boolean;
+export default function SiteHeader({ current, dark = false }: {
+  current?: "guide" | "tools";
+  // 旧API互換のため受け取るが、ヘッダー幅は全ページ統一済みで使わない
+  wide?: boolean;
+  dark?: boolean;
 }) {
   return (
     <header className={`site-header${dark ? " site-header-dark" : ""}`}>
-      <div className={wide ? "site-header-inner wide" : "site-header-inner"}>
+      <div className="site-header-inner">
         <Link href="/" className="site-header-logo">ツクリスト</Link>
-        {!dark && <SiteHeaderNav current={current} />}
+        <SiteHeaderNav current={current} />
       </div>
     </header>
   );
