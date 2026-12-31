@@ -673,6 +673,38 @@
 
 /* ---------------- App shell ---------------- */
 
+/* フッターを画面下部に寄せる（タスクが少ないときも上部に浮かない） */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.app-shell > main {
+  flex: 1 0 auto;
+  width: 100%;
+}
+.app-shell > main.task-main {
+  max-width: 900px;
+}
+.task-grid {
+  display: grid;
+  gap: 10px;
+}
+/* 広い画面ではコンテナを広げ、タスクカードを2列にする（#82） */
+@media (min-width: 1280px) {
+  .app-shell .container {
+    max-width: 1240px;
+  }
+  .app-shell > main.task-main {
+    max-width: 1240px;
+  }
+  .task-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
 /* global-nav: 真っ黒の細いバー */
 .app-header {
   background: var(--surface-black);

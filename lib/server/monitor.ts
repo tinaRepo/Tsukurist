@@ -27,11 +27,15 @@ export async function alertAdmin(
     const to = getSupportEmail();
 
     const resend = new Resend(process.env.RESEND_API_KEY);
-    await resend.emails.send({
+    const { error } = await resend.emails.send({
       from: getSupportFrom(),
       to,
       ...adminAlertEmail(subject, detail, new Date().toISOString()),
     });
+    if (error) {
+      log.error("admin alert email failed", error);
+      return;
+    }
     log.info("admin alert sent", { key, subject });
   } catch (e) {
     // アラート自体の失敗でメイン処理を止めない
