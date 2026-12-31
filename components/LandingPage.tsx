@@ -216,6 +216,7 @@ export default function LandingPage() {
               { href: "/about", label: "運営者・サービスについて" },
               { href: "/guide", label: "使い方" },
               { href: "/tools", label: "無料ツール" },
+              { href: "/use-cases", label: "用途別ガイド" },
               { href: "/terms", label: "利用規約" },
               { href: "/privacy", label: "プライバシー" },
               { href: "/tokusho", label: "特定商取引法" },
