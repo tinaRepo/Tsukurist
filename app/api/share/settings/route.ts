@@ -296,22 +296,69 @@ export const POST = withRequestLog("api.share.settings", async (request: NextReq
       savedSettings = data;
     }
 
-    const { error: clearGalleryError } = await auth.admin
+    // ギャラリーは全削除→再insertではなく差分更新する。
+    // 途中で失敗しても、変更していない行は残り、被害が「変更しようとした分だけ」に収まる。
+    // （RPCトランザクション化が本筋だが、マイグレーション適用が別途必要になるため、
+    //   まず差分更新＋失敗時の復旧で被害を最小化する）
+    const desiredGallery = galleryImageIds.map((imageId: string, sortOrder: number) => ({
+      user_id: auth.user.id,
+      image_id: imageId,
+      sort_order: sortOrder,
+      caption: (galleryCaptions as Record<string, string>)[imageId]?.trim() ?? "",
+    }));
+    const { data: currentGallery, error: currentGalleryError } = await auth.admin
       .from("public_share_gallery")
-      .delete()
+      .select("image_id, sort_order, caption")
       .eq("user_id", auth.user.id);
-    if (clearGalleryError) throw clearGalleryError;
+    if (currentGalleryError) throw currentGalleryError;
 
-    if (galleryImageIds.length > 0) {
-      const { error: galleryError } = await auth.admin.from("public_share_gallery").insert(
-        galleryImageIds.map((imageId: string, sortOrder: number) => ({
-          user_id: auth.user.id,
-          image_id: imageId,
-          sort_order: sortOrder,
-          caption: (galleryCaptions as Record<string, string>)[imageId]?.trim() ?? "",
-        })),
-      );
-      if (galleryError) throw galleryError;
+    const currentByImageId = new Map((currentGallery ?? []).map(row => [row.image_id, row]));
+    const desiredIds = new Set(desiredGallery.map(row => row.image_id));
+    // 並び順が変わる行は UNIQUE(user_id, sort_order) と衝突するため、一度消して入れ直す対象にする
+    const removedIds = (currentGallery ?? [])
+      .filter(row => !desiredIds.has(row.image_id)).map(row => row.image_id);
+    const reinsertRows = desiredGallery.filter(row => {
+      const current = currentByImageId.get(row.image_id);
+      return !current || current.sort_order !== row.sort_order;
+    });
+    const captionOnlyRows = desiredGallery.filter(row => {
+      const current = currentByImageId.get(row.image_id);
+      return current && current.sort_order === row.sort_order && (current.caption ?? "") !== row.caption;
+    });
+    const deleteIds = [...removedIds, ...reinsertRows.map(row => row.image_id)
+      .filter(imageId => currentByImageId.has(imageId))];
+
+    if (deleteIds.length > 0) {
+      const { error: deleteGalleryError } = await auth.admin
+        .from("public_share_gallery")
+        .delete()
+        .eq("user_id", auth.user.id)
+        .in("image_id", deleteIds);
+      if (deleteGalleryError) throw deleteGalleryError;
+    }
+    if (reinsertRows.length > 0) {
+      const { error: galleryError } = await auth.admin
+        .from("public_share_gallery").insert(reinsertRows);
+      if (galleryError) {
+        // 入れ直しに失敗したら、消した既存行をベストエフォートで戻す
+        const restoreRows = (currentGallery ?? [])
+          .filter(row => deleteIds.includes(row.image_id))
+          .map(row => ({ user_id: auth.user.id, ...row }));
+        if (restoreRows.length > 0) {
+          const { error: restoreError } = await auth.admin
+            .from("public_share_gallery").insert(restoreRows);
+          if (restoreError) log.error("failed to restore gallery after insert error", restoreError);
+        }
+        throw galleryError;
+      }
+    }
+    for (const row of captionOnlyRows) {
+      const { error: captionError } = await auth.admin
+        .from("public_share_gallery")
+        .update({ caption: row.caption })
+        .eq("user_id", auth.user.id)
+        .eq("image_id", row.image_id);
+      if (captionError) throw captionError;
     }
 
     log.info("share settings saved", { enabled: payload.enabled, galleryImages: galleryImageIds.length });

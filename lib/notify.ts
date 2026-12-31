@@ -21,11 +21,15 @@ export function normalizeNotifyDays(value: unknown): number[] {
   return Array.from(new Set(days)).sort((a, b) => a - b);
 }
 
-// 納期までの残り日数 daysLeft のタスクを、今日通知するか
+// 納期までの残り日数 daysLeft のタスクを、今日通知するか。
+// 期限超過は「翌日（daysLeft === -1）に1回だけ」通知する。当日通知（0日）を有効にしている
+// ユーザー／当日リマインドのタスクが対象で、それより古い超過分は毎日送り続けない。
 export function shouldNotify(
   daysLeft: number,
   notifyDays: readonly number[],
   remindBefore: number | null | undefined,
 ): boolean {
+  if (daysLeft === -1) return notifyDays.includes(0) || remindBefore === 0;
+  if (daysLeft < 0) return false;
   return notifyDays.includes(daysLeft) || (remindBefore != null && remindBefore === daysLeft);
 }
