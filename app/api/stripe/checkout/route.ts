@@ -33,7 +33,7 @@ export const POST = withRequestLog("stripe.checkout", async (request: NextReques
     // 既存のstripe_customer_idを取得
     const { data: profile } = await admin
       .from("user_profiles")
-      .select("stripe_customer_id, plan")
+      .select("stripe_customer_id, stripe_subscription_id, plan")
       .eq("id", user.id)
       .single();
 
@@ -44,6 +44,23 @@ export const POST = withRequestLog("stripe.checkout", async (request: NextReques
 
     let customerId = profile?.stripe_customer_id;
     let customerLinkPromise: Promise<void> | undefined;
+
+    // 14日間無料トライアルは初回申込のみ。
+    // 判定: Stripe顧客に過去のサブスクリプション（解約済み含む）が1件でもあれば対象外。
+    // 顧客がまだ無い、または顧客はあるがサブスク履歴が無い（申込途中で離脱等）場合は対象。
+    // プロフィールにサブスクIDが残っている場合も対象外にする（安全側）。
+    let trialEligible = !profile?.stripe_subscription_id;
+    if (customerId) {
+      const existing = await stripe.subscriptions.list({
+        customer: customerId, status: "all", limit: 100,
+      });
+      if (existing.data.some(s => ["active", "trialing", "past_due", "unpaid"].includes(s.status))) {
+        // プラン表示が無料でも有効なサブスクが残っていれば二重契約になるため止める
+        log.warn("checkout blocked: active subscription exists", { customerId });
+        return NextResponse.json({ error: "already_subscribed" }, { status: 400 });
+      }
+      if (existing.data.length > 0) trialEligible = false;
+    }
 
     // Stripeカスタマーがなければ作成
     if (!customerId) {
@@ -71,7 +88,10 @@ export const POST = withRequestLog("stripe.checkout", async (request: NextReques
         client_reference_id: user.id,
         line_items: [{ price: priceId, quantity: 1 }],
         mode: "subscription",
-        subscription_data: { metadata: { supabase_user_id: user.id } },
+        subscription_data: {
+          metadata: { supabase_user_id: user.id },
+          ...(trialEligible ? { trial_period_days: 14 } : {}),
+        },
         success_url: `${appUrl}/?checkout=success`,
         cancel_url: `${appUrl}/pricing?checkout=cancelled`,
         locale: "ja",
@@ -79,8 +99,8 @@ export const POST = withRequestLog("stripe.checkout", async (request: NextReques
       customerLinkPromise ?? Promise.resolve(),
     ]);
 
-    log.info("checkout session created", { sessionId: session.id, priceId });
-    return NextResponse.json({ url: session.url });
+    log.info("checkout session created", { sessionId: session.id, priceId, trialEligible });
+    return NextResponse.json({ url: session.url, trial: trialEligible });
   } catch (e: any) {
     log.error("checkout error", e);
     return NextResponse.json({ error: "エラーが発生しました" }, { status: 500 });

@@ -30,7 +30,7 @@ export interface UserProfile {
   last_sign_in_at?: string;
   last_data_updated_at?: string | null;
   stripe_customer_id?: string | null;
-  subscription_status?: string | null; // active / inactive / past_due
+  subscription_status?: string | null; // active / trialing / inactive / past_due
   created_at: string;
   updated_at: string;
   email?: string;
