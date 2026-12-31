@@ -95,23 +95,32 @@ export const POST = withRequestLog("api.contact", async (req: NextRequest) => {
     const replyTo = verifiedEmail ?? (email || null);
     const notification = contactNotificationEmail({ name, replyTo, verifiedEmail, subject, body });
 
-    await resend.emails.send({
+    // ResendはAPIエラー時に例外を投げず { error } を返すため、必ず確認する
+    const { error: notificationError } = await resend.emails.send({
       from: getSupportFrom(),
       to: adminEmail,
       ...(replyTo ? { replyTo } : {}), // 返信先をユーザーに設定
       ...notification,
     });
+    if (notificationError) throw notificationError;
 
+    let receiptSent = false;
     if (verifiedEmail) {
       const receipt = contactReceiptEmail({ name, subject, body });
-      await resend.emails.send({
+      const { error: receiptError } = await resend.emails.send({
         from: getNoReplyFrom(),
         to: verifiedEmail,
         ...receipt,
       });
+      if (receiptError) {
+        // 問い合わせ自体は管理者に届いているため、失敗扱いにして再送を促さない
+        log.error("contact receipt email failed", receiptError);
+      } else {
+        receiptSent = true;
+      }
     }
 
-    log.info("contact message sent", { authenticated: !!verifiedUserId, receiptSent: !!verifiedEmail });
+    log.info("contact message sent", { authenticated: !!verifiedUserId, receiptSent });
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     log.error("contact route error", e);

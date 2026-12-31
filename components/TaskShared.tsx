@@ -39,7 +39,7 @@ export function fmtDate(d?: string) {
 
 // --- 金額をフォーマット（例: "12,000 円"） ---
 export function fmtPrice(price?: number, currency?: string) {
-  if (!price) return "—";
+  if (price == null) return "—";
   return `${price.toLocaleString()} 円`;
 }
 

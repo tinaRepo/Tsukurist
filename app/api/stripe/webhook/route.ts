@@ -127,11 +127,13 @@ async function notifyPaymentFailed(admin: SupabaseClient, customerId: string) {
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL!;
   const resend = new Resend(process.env.RESEND_API_KEY);
-  await resend.emails.send({
+  const { error } = await resend.emails.send({
     from: getNoReplyFrom(),
     to: email,
     ...paymentFailedEmail(appUrl),
   });
+  // 例外化してWebhookを500にし、Stripeの再送でメール送信をやり直せるようにする
+  if (error) throw new Error(`payment failed email could not be sent: ${error.message}`);
   log.info("payment failed email sent", { userId: profile.id });
 }
 

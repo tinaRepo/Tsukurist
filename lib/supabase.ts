@@ -302,9 +302,11 @@ export async function createTask(values: TaskInput, id?: string): Promise<Task> 
   const { data: { session } } = await supabase.auth.getSession();
   const user = session?.user;
   if (!user) throw new Error("Not authenticated");
+  // id指定時はupsertにする。タグ保存等で部分失敗した後の再保存が
+  // 同じタスクの更新になり、重複作成にならないようにするため
   const { data, error } = await supabase
     .from("tasks")
-    .insert({ ...values, ...(id ? { id } : {}), user_id: user.id })
+    .upsert({ ...values, ...(id ? { id } : {}), user_id: user.id }, { onConflict: "id" })
     .select().single();
   if (error) throw error;
   return data;
@@ -426,6 +428,27 @@ export async function setTaskTags(
 // ---- Storage操作 ----
 const BUCKET = "task-images";
 
+// バケット制限（supabase/migrations の hardening SQL）と合わせること。
+// 20MiB / jpeg・png・webp・gif・heic・heif のみ（SVGはスクリプトを含められるため除外）
+export const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+export const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif";
+const ALLOWED_IMAGE_TYPES = new Set(IMAGE_ACCEPT.split(","));
+const ALLOWED_IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "gif", "heic", "heif"]);
+
+// 選択時点で形式・サイズを検証する。問題なければ null、あれば表示用メッセージを返す
+export function validateImageFile(file: File): string | null {
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  // HEIC等はブラウザによって file.type が空になるため、拡張子でも判定する
+  const typeOk = file.type ? ALLOWED_IMAGE_TYPES.has(file.type) : ALLOWED_IMAGE_EXTENSIONS.has(ext);
+  if (!typeOk) {
+    return "対応していない画像形式です。JPEG・PNG・WebP・GIF・HEIC・HEIFの画像を選択してください（SVGは使えません）。";
+  }
+  if (file.size > IMAGE_MAX_BYTES) {
+    return "画像サイズが上限（20MB）を超えています。サイズを小さくしてから選択してください。";
+  }
+  return null;
+}
+
 // --- 画像アップロード ---
 export async function uploadImage(
   taskId: string,
@@ -436,6 +459,9 @@ export async function uploadImage(
   const { data: { session } } = await supabase.auth.getSession();
   const user = session?.user;
   if (!user) throw new Error("Not authenticated");
+
+  const validationError = validateImageFile(file);
+  if (validationError) throw new Error(validationError);
 
   // --- プラン制限チェック ---
   const { ok, current, limit } = await canUploadImage(plan);
@@ -469,9 +495,13 @@ export async function uploadImage(
 }
 
 // --- 画像削除 ---
+// 失敗を無言で握りつぶさず、呼び出し側で表示できるよう例外を投げる。
+// 先にStorageを消し、失敗したらDB行を残して再試行できるようにする
 export async function deleteImage(image: TaskImage): Promise<void> {
-  await supabase.storage.from(BUCKET).remove([image.storage_path]);
-  await supabase.from("task_images").delete().eq("id", image.id);
+  const { error: storageError } = await supabase.storage.from(BUCKET).remove([image.storage_path]);
+  if (storageError) throw storageError;
+  const { error } = await supabase.from("task_images").delete().eq("id", image.id);
+  if (error) throw error;
 }
 
 // --- 画像の署名付きURLを取得（1枚） ---
