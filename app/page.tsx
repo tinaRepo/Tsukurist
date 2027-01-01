@@ -14,8 +14,8 @@ function hasAuthCookie(): boolean {
   );
 }
 
-// ログイン後はヘッダー上部に明るい余白帯を置くため（#178）、
-// ステータスバーも明るい色に合わせ、ぼかし帯に黒がかからないようにする。
+// ログイン後のヘッダーは白基調（#184）のため、ステータスバーも
+// ヘッダー色に合わせ、iOS Safariのぼかし帯が目立たないようにする。
 // 未ログイン（LP）は従来どおりブラウザの自動判定に任せる（#169）。
 export function generateViewport(): Viewport {
   return hasAuthCookie()

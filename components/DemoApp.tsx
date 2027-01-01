@@ -356,13 +356,14 @@ export default function DemoApp({ returnPath, onBack }: {
           <div className="user-menu-wrap" style={{ position: "relative" }} onClick={e => e.stopPropagation()}>
             <button onClick={() => setShowUserMenu(v => !v)}
               className="row" style={{
-                gap: 8, background: "rgba(255,255,255,0.06)",
-                border: "1px solid var(--border-on-inverse)", borderRadius: 999, padding: "6px 12px 6px 6px",
-                color: "var(--fg-on-inverse)", fontSize: 13, fontWeight: 600
+                gap: 8, background: "var(--surface)",
+                border: "1px solid var(--border)", borderRadius: 999, padding: "6px 12px 6px 6px",
+                boxShadow: "0 1px 2px rgba(0, 0, 0, 0.06)",
+                color: "var(--fg)", fontSize: 13, fontWeight: 600
               }}>
               <div style={{
                 width: 26, height: 26, borderRadius: "50%", background: "var(--accent)",
-                display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 600
+                display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 600, color: "#fff"
               }}>G</div>
               <span>ゲスト</span>
               <Icon name="chevronDown" size={13} />
