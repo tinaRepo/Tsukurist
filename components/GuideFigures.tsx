@@ -81,10 +81,11 @@ export function Flow({ steps }: { steps: string[] }) {
 export function FigHeader() {
   return (
     <Figure caption="ログイン後のヘッダー。番号の位置を覚えておくと、迷いません。">
-      <div className="app-header" style={{ borderRadius: "var(--radius-md)", padding: "12px 14px" }}>
+      <div className="app-header" style={{ borderRadius: "var(--radius-md)" }}>
+        <div className="app-header-inner" style={{ padding: "12px 14px", minHeight: 0 }}>
         <div className="brand">
-          <div style={{ fontSize: 16, fontWeight: 600 }}>ツクリスト</div>
-          <div className="tagline">納期管理</div>
+          <span className="brand-logo">ツクリスト</span>
+          <span className="tagline">納期管理</span>
         </div>
         <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
           <div className="row" style={{ gap: 6 }}>
@@ -121,6 +122,7 @@ export function FigHeader() {
               山田太郎 <Icon name="chevronDown" size={13} />
             </span>
           </div>
+        </div>
         </div>
       </div>
       <Legend items={[

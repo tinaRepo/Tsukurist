@@ -15,21 +15,31 @@ export default function NotifyHourSelect({ userId, enabled = true }: { userId: s
   const [hour, setHour] = useState(DEFAULT_HOUR);
   const [days, setDays] = useState<number[]>([...DEFAULT_NOTIFY_DAYS]);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
+    setLoaded(false);
+    setLoadError(false);
     supabase.from("user_settings").select("notify_hour, notify_days").eq("user_id", userId).maybeSingle()
-      .then(({ data }) => {
+      .then(({ data, error }) => {
         if (cancelled) return;
+        if (error) {
+          // 取得失敗時にデフォルト値のまま操作できると、保存済み設定を上書きしてしまう。
+          // 操作を無効化して再読み込みを促す
+          setLoadError(true);
+          return;
+        }
         if (typeof data?.notify_hour === "number") setHour(data.notify_hour);
         if (data) setDays(normalizeNotifyDays(data.notify_days));
         setLoaded(true);
       });
     return () => { cancelled = true; };
-  }, [userId]);
+  }, [userId, reloadKey]);
 
   // last_seen_release_id など他の列は上書きしない（指定した列だけ更新される）
   async function persist(values: { notify_hour?: number; notify_days?: number[] }, revert: () => void) {
@@ -62,7 +72,7 @@ export default function NotifyHourSelect({ userId, enabled = true }: { userId: s
   }
 
   if (!userId) return null;
-  const locked = !enabled || !loaded || saving;
+  const locked = !enabled || !loaded || loadError || saving;
 
   return (
     <div style={{ padding: "10px 16px", borderBottom: "1px solid var(--divider)" }}>
@@ -94,6 +104,15 @@ export default function NotifyHourSelect({ userId, enabled = true }: { userId: s
             : "選んだ日にだけ通知します。個別リマインドはこれとは別に届きます"}
         </div>
       </div>
+
+      {loadError && (
+        <div role="alert" className="row" style={{ marginTop: 10, gap: 8, flexWrap: "wrap", fontSize: 12, color: "var(--danger)", lineHeight: 1.6 }}>
+          <span>通知設定を読み込めませんでした。保存済みの設定を上書きしないよう、操作を無効にしています。</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setReloadKey(k => k + 1)}>
+            再読み込み
+          </button>
+        </div>
+      )}
 
       {message && (
         <div role="status" style={{ marginTop: 6, fontSize: 11, color: message.ok ? "var(--success)" : "var(--danger)" }}>

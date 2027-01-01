@@ -67,14 +67,24 @@ export const GET = withRequestLog("cron.deadline-notify", async (request: NextRe
       admin.from("user_settings").select("user_id, notify_hour, notify_days").order("user_id").range(range[0], range[1]));
     const hourByUser = new Map(settings.map(s => [s.user_id, s.notify_hour]));
     const daysByUser = new Map(settings.map(s => [s.user_id, normalizeNotifyDays(s.notify_days)]));
+    // 前の時刻が通知時刻のユーザーも対象に含める。送信失敗でclaimを解放した場合や
+    // 前回実行が落ちた場合に、翌時刻の実行で1回だけ再送できるようにするため。
+    // 送信済みユーザーは notification_log のclaimで弾かれるので二重送信にはならない。
+    const retryHour = (jstHour + 23) % 24;
     const targets = new Set(
-      Array.from(subsByUser.keys()).filter(uid => (hourByUser.get(uid) ?? DEFAULT_NOTIFY_HOUR) === jstHour)
+      Array.from(subsByUser.keys()).filter(uid => {
+        const hour = hourByUser.get(uid) ?? DEFAULT_NOTIFY_HOUR;
+        return hour === jstHour || hour === retryHour;
+      })
     );
 
     // 3) 納期が近い未完了タスク（部分インデックス idx_tasks_active_deadline を利用）
+    // 期限超過の翌日分（left === -1）も1回だけ通知するため、取得範囲は昨日から
+    const yesterday = new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate() - 1))
+      .toISOString().slice(0, 10);
     const tasks = targets.size === 0 ? [] : await fetchAll<TaskRow>(range => admin.from("tasks")
       .select("user_id, title, deadline, remind_before_days")
-      .gte("deadline", today).lte("deadline", limitDate)
+      .gte("deadline", yesterday).lte("deadline", limitDate)
       .not("status", "in", "(done,cancelled)")
       .order("id").range(range[0], range[1]));
 
@@ -105,19 +115,20 @@ export const GET = withRequestLog("cron.deadline-notify", async (request: NextRe
 
     // 5) 送信（並列10・時間予算あり）
     const appUrl = process.env.NEXT_PUBLIC_APP_URL!;
-    const jobs: { sub: Sub; payload: string }[] = [];
+    const jobs: { uid: string; sub: Sub; payload: string }[] = [];
     for (const uid of Array.from(claimedIds)) {
       const list = (byUser.get(uid) ?? []).sort((a, b) => a.deadline.localeCompare(b.deadline));
-      const when = list[0].left === 0 ? "本日" : `あと${list[0].left}日`;
+      const when = list[0].left < 0 ? "期限超過" : list[0].left === 0 ? "本日" : `あと${list[0].left}日`;
       const payload = JSON.stringify({
-        title: "納期が近いタスクがあります",
+        title: list[0].left < 0 ? "期限を過ぎたタスクがあります" : "納期が近いタスクがあります",
         body: `${list.length}件のタスクの納期が近づいています（最短: ${list[0].title}・${when}）`,
         url: appUrl,
       });
-      (subsByUser.get(uid) ?? []).forEach(sub => jobs.push({ sub, payload }));
+      (subsByUser.get(uid) ?? []).forEach(sub => jobs.push({ uid, sub, payload }));
     }
 
     let sent = 0, failed = 0, next = 0, truncated = false;
+    const sentByUser = new Map<string, number>();
     const worker = async () => {
       for (; ;) {
         if (Date.now() - started > TIME_BUDGET_MS) { truncated = true; return; }
@@ -126,6 +137,7 @@ export const GET = withRequestLog("cron.deadline-notify", async (request: NextRe
         try {
           await webpush.sendNotification(job.sub.subscription, job.payload);
           sent++;
+          sentByUser.set(job.uid, (sentByUser.get(job.uid) ?? 0) + 1);
         } catch (e: any) {
           failed++;
           // 失効した購読（404/410）は、その端末の分だけ削除する
@@ -140,6 +152,16 @@ export const GET = withRequestLog("cron.deadline-notify", async (request: NextRe
       }
     };
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+
+    // 全端末への送信に失敗した（または時間切れで未送信の）ユーザーはclaimを解放し、
+    // 次の時刻の実行で再送できるようにする。1台でも届いたユーザーは解放しない。
+    const undeliveredIds = Array.from(claimedIds).filter(uid => (sentByUser.get(uid) ?? 0) === 0);
+    if (undeliveredIds.length > 0) {
+      const { error: releaseError } = await admin.from("notification_log")
+        .delete().eq("notify_date", today).in("user_id", undeliveredIds);
+      if (releaseError) log.warn("failed to release notification claim", releaseError);
+      else log.info("notification claim released for retry", { users: undeliveredIds.length });
+    }
 
     const total = sent + failed;
     const bad = truncated || (total > 0 && (sent === 0 || failed / total >= 0.5));

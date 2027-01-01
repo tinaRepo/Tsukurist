@@ -5,7 +5,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import {
   supabase, fetchTasks, createTask, upsertOfflineTask, updateTask,
   deleteTask, uploadImage, deleteImage, getSignedImageUrls,
-  fetchMyProfile, canUploadImage,
+  fetchMyProfile, validateImageFile, IMAGE_ACCEPT,
   PLAN_LIMITS,
   type Task, type TaskStatus, type TaskImage, type TaskInput,
   type ImageType, type UserProfile, type Plan, type Tag,
@@ -24,12 +24,20 @@ import {
 } from "./TaskShared";
 import { TaskSearchBar } from "./TaskSearchBar";
 import {
-  acknowledgeOfflineChange, applyOfflineChanges, clearOfflineUserData, isNetworkUnavailable, listOfflineChanges,
+  acknowledgeOfflineChange, applyOfflineChanges, clearOfflineChanges, clearOfflineUserData, isNetworkUnavailable,
+  isPermanentSyncError, listOfflineChanges,
   readOfflineSnapshot, saveOfflineChange, saveOfflineSnapshot,
   type OfflineSnapshot, type OfflineTaskChange,
 } from "@/lib/offline-tasks";
 import { TagPicker, TagManagerModal } from "./TagPicker";
 import { TASK_REMIND_OPTIONS, formatDaysBefore } from "@/lib/notify";
+import { buildCsv } from "@/lib/csv";
+import {
+  loadGuestTasks, saveGuestTasks, clearGuestTasks,
+  guestImageCount, guestImageToFile,
+  isGuestImportDismissed, dismissGuestImport,
+  type GuestTask,
+} from "@/lib/guest-tasks";
 const NotificationsModal = dynamic(() => import("./NotificationsModal"), { ssr: false });
 const NotificationSettingsModal = dynamic(() => import("./NotificationSettingsModal"), { ssr: false });
 const ContactModal = dynamic(() => import("./ContactModal"), { ssr: false });
@@ -61,6 +69,13 @@ const EMPTY_FORM: FormValues = {
   price: "", currency: "JPY", status: "pending", submission_date: "", notes: "",
   tagIds: [], remindBefore: "",
 };
+
+// 端末のタイムゾーンでの今日（yyyy-mm-dd）。依頼日の初期値に使う
+function todayLocal(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
 
 type ViewMode = "list" | "calendar";
 const VIEW_STORAGE_KEY = "ct_view";
@@ -101,8 +116,8 @@ function ImageUsageBar({ plan, imageCount }: { plan: Plan; imageCount: number })
 }
 
 // ---- 画像セクション ----
-function ImageSection({ task, plan, isOnline, onUpdated }: {
-  task: Task; plan: Plan; isOnline: boolean; onUpdated: () => void;
+function ImageSection({ task, plan, isOnline, totalImageCount, onUpdated }: {
+  task: Task; plan: Plan; isOnline: boolean; totalImageCount: number; onUpdated: () => void;
 }) {
   const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -164,6 +179,12 @@ function ImageSection({ task, plan, isOnline, onUpdated }: {
   async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file || !isOnline || !navigator.onLine) return;
+    const validationError = validateImageFile(file);
+    if (validationError) {
+      alert(validationError);
+      e.target.value = "";
+      return;
+    }
     setLimitError(null);
     setUploading(true);
     try {
@@ -186,13 +207,18 @@ function ImageSection({ task, plan, isOnline, onUpdated }: {
   async function handleDelete(img: TaskImage) {
     if (!isOnline || !navigator.onLine) return;
     if (!confirm(`「${img.file_name}」を削除しますか？`)) return;
-    await deleteImage(img);
-    onUpdated();
+    try {
+      await deleteImage(img);
+      onUpdated();
+    } catch {
+      alert("画像の削除に失敗しました。時間をおいて再度お試しください。");
+    }
   }
 
   const images = task.images ?? [];
   const limit = PLAN_LIMITS[plan].imageLimit;
-  const atLimit = limit !== null && images.length >= limit;
+  // 上限はタスク単位ではなくアカウント合計で判定する（サーバー側の制限と合わせる）
+  const atLimit = limit !== null && totalImageCount >= limit;
 
   return (
     <div style={{ marginTop: 24 }}>
@@ -260,8 +286,8 @@ function ImageSection({ task, plan, isOnline, onUpdated }: {
           borderStyle: "dashed", cursor: (!isOnline || uploading || atLimit) ? "not-allowed" : "pointer",
           color: atLimit ? "var(--danger)" : "var(--accent)",
         }}>
-          {uploading ? "アップロード中…" : atLimit ? `上限に達しました（${limit}枚）` : "画像を追加"}
-          <input type="file" accept="image/*" onChange={handleUpload}
+          {uploading ? "アップロード中…" : atLimit ? `上限に達しました（合計${limit}枚）` : "画像を追加"}
+          <input type="file" accept={IMAGE_ACCEPT} onChange={handleUpload}
             disabled={!isOnline || uploading || atLimit} style={{ display: "none" }} />
         </label>
       </div>
@@ -310,7 +336,7 @@ export default function TaskApp() {
   const [pendingChangesCount, setPendingChangesCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [offlineMessage, setOfflineMessage] = useState<string | null>(null);
-  const syncingChanges = useRef<Promise<void> | null>(null);
+  const syncingChanges = useRef<Promise<number> | null>(null);
   const loadRef = useRef<() => Promise<void>>(async () => { });
   const loadSequence = useRef(0);
   const taskOverrides = useRef(new Map<string, Task | null>());
@@ -319,6 +345,9 @@ export default function TaskApp() {
   const [loadingRemainingTasks, setLoadingRemainingTasks] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
+  // 新規タスクのIDはフォームを開いた時点で固定する。
+  // 部分失敗後の再保存が同じタスクの更新（upsert）になり、重複作成を防ぐ
+  const [newTaskId, setNewTaskId] = useState<string | null>(null);
   const [form, setForm] = useState<FormValues>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
@@ -329,6 +358,7 @@ export default function TaskApp() {
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showNameEdit, setShowNameEdit] = useState(false);
   const [nameInput, setNameInput] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
   const [showDeleteAccount, setShowDeleteAccount] = useState(false);
   const [showAccountSettings, setShowAccountSettings] = useState(false);
   const [showNotificationSettings, setShowNotificationSettings] = useState(false);
@@ -352,6 +382,12 @@ export default function TaskApp() {
   const [unlinking, setUnlinking] = useState(false);
   const [linking, setLinking] = useState(false);
   const [showLogoutWarning, setShowLogoutWarning] = useState(false);
+  // ゲストモードで作ったデータの取り込み確認
+  const [guestImportTasks, setGuestImportTasks] = useState<GuestTask[] | null>(null);
+  const [guestImporting, setGuestImporting] = useState(false);
+  const [guestImportError, setGuestImportError] = useState<string | null>(null);
+  const [guestDeleteAfterImport, setGuestDeleteAfterImport] = useState(true);
+  const guestImportCheckedFor = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -415,28 +451,56 @@ export default function TaskApp() {
     const syncPromise = (async () => {
       const changes = pendingChanges ?? await listOfflineChanges(userId);
       setPendingChangesCount(changes.length);
+      let skipped = 0;
       for (const change of changes) {
-        if (change.action === "delete") {
-          await deleteTask(change.taskId);
-        } else if (change.values) {
-          if (change.action === "create") {
-            await upsertOfflineTask(change.taskId, change.values);
-          } else {
-            await updateTask(change.taskId, change.values);
+        try {
+          if (change.action === "delete") {
+            await deleteTask(change.taskId);
+          } else if (change.values) {
+            if (change.action === "create") {
+              await upsertOfflineTask(change.taskId, change.values);
+            } else {
+              await updateTask(change.taskId, change.values);
+            }
+            await setTaskTags(change.taskId, change.tagIds ?? []);
           }
-          await setTaskTags(change.taskId, change.tagIds ?? []);
+        } catch (error) {
+          // 恒久的エラー（対象が削除済み・制約違反など）はその変更だけ破棄して残りを続行する。
+          // 1件の失敗で後続の変更が永久に同期できなくなるのを防ぐ。
+          if (!isPermanentSyncError(error)) throw error;
+          skipped += 1;
+          console.error("同期できない変更を破棄しました", { taskId: change.taskId, action: change.action, error });
         }
         await acknowledgeOfflineChange(userId, change.taskId, change.createdAt);
         setPendingChangesCount(count => Math.max(0, count - 1));
       }
-      setOfflineMessage(null);
+      if (skipped > 0) {
+        setOfflineMessage(`同期できない変更が${skipped}件あったため破棄しました（対象のタスクやタグが削除されている可能性があります）。`);
+      } else {
+        setOfflineMessage(null);
+      }
+      return skipped;
     })();
     syncingChanges.current = syncPromise;
     try {
-      await syncPromise;
+      return await syncPromise;
     } finally {
       setSyncing(false);
       if (syncingChanges.current === syncPromise) syncingChanges.current = null;
+    }
+  }
+
+  async function handleDiscardPendingChanges() {
+    if (!user || pendingChangesCount === 0) return;
+    if (!window.confirm(`同期待ちの変更${pendingChangesCount}件を破棄しますか？\n破棄した変更はサーバーに反映されず、表示はサーバーの状態に戻ります。`)) return;
+    try {
+      await clearOfflineChanges(user.id);
+      setPendingChangesCount(0);
+      setOfflineMessage("同期待ちの変更を破棄しました。");
+      await load();
+    } catch (error) {
+      console.error("同期待ちの変更を破棄できませんでした", error);
+      alert("同期待ちの変更を破棄できませんでした。もう一度お試しください。");
     }
   }
 
@@ -477,8 +541,9 @@ export default function TaskApp() {
 
     try {
       let syncSucceeded = true;
+      let skippedChanges = 0;
       try {
-        if (changes.length > 0) await syncOfflineChanges(userId, changes);
+        if (changes.length > 0) skippedChanges = await syncOfflineChanges(userId, changes) ?? 0;
       } catch (error) {
         syncSucceeded = false;
         console.error("オフライン変更の同期に失敗しました", error);
@@ -534,7 +599,7 @@ export default function TaskApp() {
       setTags(serverTags);
       setImageCount(visibleTasks.reduce((sum, task) => sum + (task.images?.length ?? 0), 0));
       setPendingChangesCount(remainingChanges.length);
-      if (syncSucceeded && remainingChanges.length === 0) setOfflineMessage(null);
+      if (syncSucceeded && remainingChanges.length === 0 && skippedChanges === 0) setOfflineMessage(null);
       setLoading(false);
       setLoadingRemainingTasks(false);
 
@@ -583,7 +648,7 @@ export default function TaskApp() {
         if (cancelled) return;
         const latest = await fetchMyProfile();
         if (cancelled) return;
-        if (latest && latest.plan !== "free" && ["active", "past_due"].includes(latest.subscription_status ?? "")) {
+        if (latest && latest.plan !== "free" && ["active", "trialing", "past_due"].includes(latest.subscription_status ?? "")) {
           setProfile(latest);
           setCheckoutSync("updated");
           window.history.replaceState({}, "", window.location.pathname);
@@ -597,6 +662,87 @@ export default function TaskApp() {
     void confirmSubscription();
     return () => { cancelled = true; };
   }, [user]);
+
+  // ログイン後、ゲストデータが残っていれば取り込むか確認する（勝手に取り込まない）
+  useEffect(() => {
+    if (!user || loading || guestImportCheckedFor.current === user.id) return;
+    guestImportCheckedFor.current = user.id;
+    const { tasks: guestTasks } = loadGuestTasks();
+    if (guestTasks.length === 0) return;
+    if (isGuestImportDismissed(user.id, guestTasks)) return;
+    setGuestImportTasks(guestTasks);
+  }, [user, loading]);
+
+  async function handleGuestImport() {
+    if (!user || !guestImportTasks || guestImporting) return;
+    setGuestImporting(true);
+    setGuestImportError(null);
+    const remaining = [...guestImportTasks];
+    let importedImages = 0;
+    let failedImages = 0;
+    try {
+      for (const guestTask of guestImportTasks) {
+        const created = await createTask({
+          title: guestTask.title,
+          assignee_name: guestTask.assignee_name,
+          contact: guestTask.contact ?? null,
+          ordered_at: guestTask.ordered_at ?? null,
+          deadline: guestTask.deadline ?? null,
+          price: guestTask.price ?? null,
+          currency: "JPY",
+          status: guestTask.status,
+          submission_date: guestTask.submission_date ?? null,
+          notes: guestTask.notes ?? null,
+          remind_before_days: null,
+        }, crypto.randomUUID());
+        for (const image of guestTask.images) {
+          try {
+            await uploadImage(created.id, guestImageToFile(image), image.imageType, plan);
+            importedImages += 1;
+          } catch (error) {
+            // 画像だけ失敗してもタスク取り込みは続行する（プラン上限など）
+            failedImages += 1;
+            console.error("ゲスト画像の取り込みに失敗しました", error);
+          }
+        }
+        // 取り込めた分はゲスト側から外す。途中で失敗しても再試行で重複しない
+        remaining.splice(remaining.findIndex(t => t.id === guestTask.id), 1);
+        try { saveGuestTasks(remaining); } catch { /* 次回確認で再表示される */ }
+        setGuestImportTasks([...remaining]);
+      }
+      if (guestDeleteAfterImport) {
+        try { clearGuestTasks(); } catch { /* 無視 */ }
+      } else {
+        // 残す場合は、同じ内容で再度確認が出ないようにする
+        dismissGuestImport(user.id, guestImportTasks);
+        try { saveGuestTasks(guestImportTasks); } catch { /* 無視 */ }
+      }
+      setGuestImportTasks(null);
+      if (failedImages > 0) {
+        alert(`タスクを取り込みました。画像${failedImages}枚は取り込めませんでした（プランの画像上限などの可能性があります）。取り込めた画像は${importedImages}枚です。`);
+      }
+      await load();
+    } catch (error) {
+      console.error("ゲストデータの取り込みに失敗しました", error);
+      setGuestImportError("取り込みの途中で失敗しました。取り込めた分は反映済みで、残りはゲストデータに残っています。もう一度お試しください。");
+      await load();
+    } finally {
+      setGuestImporting(false);
+    }
+  }
+
+  function handleGuestImportDismiss() {
+    if (user && guestImportTasks) dismissGuestImport(user.id, guestImportTasks);
+    setGuestImportTasks(null);
+    setGuestImportError(null);
+  }
+
+  function handleGuestImportDelete() {
+    if (!window.confirm("ゲストデータをすべて削除しますか？この操作は元に戻せません。")) return;
+    try { clearGuestTasks(); } catch { /* 無視 */ }
+    setGuestImportTasks(null);
+    setGuestImportError(null);
+  }
 
   const notifications = useNotifications(
     user?.id ?? null,
@@ -623,10 +769,18 @@ export default function TaskApp() {
 
   async function handleSaveName() {
     if (!isOnline || !nameInput.trim()) return;
+    setNameError(null);
     const { data: { session } } = await supabase.auth.getSession();
     const u = session?.user;
-    if (!u) return;
-    await supabase.from("user_profiles").update({ display_name: nameInput.trim() }).eq("id", u.id);
+    if (!u) {
+      setNameError("ログイン情報を確認できませんでした。再読み込みしてお試しください。");
+      return;
+    }
+    const { error } = await supabase.from("user_profiles").update({ display_name: nameInput.trim() }).eq("id", u.id);
+    if (error) {
+      setNameError("表示名の保存に失敗しました。時間をおいて再度お試しください。");
+      return;
+    }
     await load();
     setShowNameEdit(false);
     setShowUserMenu(false);
@@ -739,6 +893,42 @@ export default function TaskApp() {
 
   async function handleLogout() {
     if (!isOnline) return;
+    const userId = user?.id;
+    if (userId) {
+      // 同期待ちの変更はログアウトで破棄されるため、事前に確認する
+      let pendingCount = pendingChangesCount;
+      try {
+        pendingCount = (await listOfflineChanges(userId)).length;
+      } catch { /* 件数取得に失敗しても表示中の件数で判定する */ }
+      if (pendingCount > 0 && !window.confirm(
+        `同期待ちの変更が${pendingCount}件あります。ログアウトするとこの端末のデータと一緒に破棄され、サーバーには反映されません。\nログアウトしますか？`
+      )) return;
+
+      // この端末のPush購読を解除する（他の端末の購読は残す）。
+      // 残すとログアウト後も通知が届き、次にログインした別ユーザーへ購読が引き継がれてしまう。
+      try {
+        if ("serviceWorker" in navigator && "PushManager" in window) {
+          const registration = await navigator.serviceWorker.getRegistration("/");
+          const subscription = await registration?.pushManager.getSubscription();
+          if (subscription) {
+            const { error } = await supabase.from("push_subscriptions").delete()
+              .eq("user_id", userId).eq("endpoint", subscription.endpoint);
+            if (error) throw error;
+            await subscription.unsubscribe();
+          }
+        }
+      } catch (error) {
+        console.error("Push購読の解除に失敗しました", error);
+      }
+
+      // オフラインSnapshotと同期待ち変更をこの端末から消す
+      try {
+        await clearOfflineUserData(userId);
+        setPendingChangesCount(0);
+      } catch (error) {
+        console.error("オフラインデータの消去に失敗しました", error);
+      }
+    }
     await supabase.auth.signOut();
     window.location.href = "/login";
   }
@@ -766,6 +956,12 @@ export default function TaskApp() {
     search.deadlineFrom, search.deadlineTo, search.priceMin, search.priceMax,
   ]);
   const displayedTasks = filtered.slice(0, visibleTaskCount);
+  const hasActiveFilters = search.filterStatus !== "all" || search.filterTag !== "all" || search.activeFilterCount > 0;
+  function clearAllFilters() {
+    search.setFilterStatus("all");
+    search.setFilterTag("all");
+    search.clearAdvancedFilters();
+  }
 
   useEffect(() => {
     setVisibleTaskCount(100);
@@ -822,7 +1018,58 @@ export default function TaskApp() {
     done: tasks.filter(t => t.status === "done").length,
   }), [tasks]);
 
-  function openNew() { setForm(EMPTY_FORM); setEditId(null); setPendingImages([]); setPendingImageType("preview"); setShowForm(true); }
+  function openNew() {
+    setForm({ ...EMPTY_FORM, ordered_at: todayLocal() });
+    setEditId(null);
+    setNewTaskId(crypto.randomUUID());
+    setPendingImages([]);
+    setPendingImageType("preview");
+    setShowForm(true);
+  }
+  // 詳細モーダルから複製: 新規登録フォームに内容を引き継ぐ（画像は引き継がない）。
+  // 依頼日は今日、納期・提出日はリセットし、タグは引き継ぐ。
+  function openDuplicate(t: Task) {
+    setForm({
+      title: t.title, assigneeName: t.assignee_name, contact: t.contact ?? "",
+      ordered_at: todayLocal(), deadline: "", price: t.price?.toString() ?? "",
+      currency: t.currency, status: "pending", submission_date: "", notes: t.notes ?? "",
+      tagIds: t.tag_ids ?? [],
+      remindBefore: t.remind_before_days == null ? "" : String(t.remind_before_days),
+    });
+    setEditId(null);
+    setNewTaskId(crypto.randomUUID());
+    setPendingImages([]);
+    setPendingImageType("preview");
+    setShowForm(true);
+    setDetailId(null);
+  }
+
+  // 絞り込み済みリスト（表示上限ではなく全件）をCSVでダウンロードする
+  function handleExportCsv() {
+    const statusLabel = (status: TaskStatus) =>
+      STATUSES.find(s => s.key === status)?.label ?? status;
+    const rows: (string | number | null)[][] = [
+      ["件名", "依頼先名", "SNS/連絡先", "ステータス", "依頼日", "納期", "提出日", "金額", "通貨", "タグ", "リマインド", "メモ"],
+      ...filtered.map(t => [
+        t.title, t.assignee_name, t.contact ?? "", statusLabel(t.status),
+        t.ordered_at ?? "", t.deadline ?? "", t.submission_date ?? "",
+        t.price ?? null, t.currency,
+        tagsOf(t).map(tag => tag.name).join(" / "),
+        t.remind_before_days == null ? "" : `納期の${formatDaysBefore(t.remind_before_days)}`,
+        t.notes ?? "",
+      ]),
+    ];
+    const blob = new Blob([buildCsv(rows)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `tsukurist-tasks-${todayLocal()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
   function openEdit(t: Task) {
     setForm({
       title: t.title, assigneeName: t.assignee_name, contact: t.contact ?? "", ordered_at: t.ordered_at ?? "",
@@ -831,16 +1078,17 @@ export default function TaskApp() {
       tagIds: t.tag_ids ?? [],
       remindBefore: t.remind_before_days == null ? "" : String(t.remind_before_days),
     });
-    setEditId(t.id); setShowForm(true); setDetailId(null);
+    setEditId(t.id); setNewTaskId(null); setShowForm(true); setDetailId(null);
   }
 
   async function handleSave() {
-    if (!form.title || !form.assigneeName || !user) return;
+    if (!form.title.trim() || !form.assigneeName.trim() || !user) return;
     setSaving(true);
-    const taskId = editId ?? crypto.randomUUID();
+    const taskId = editId ?? newTaskId ?? crypto.randomUUID();
+    if (!editId && !newTaskId) setNewTaskId(taskId);
     const createdAt = new Date().toISOString();
     const payload: TaskInput = {
-      title: form.title, assignee_name: form.assigneeName, contact: form.contact || null,
+      title: form.title.trim(), assignee_name: form.assigneeName.trim(), contact: form.contact.trim() || null,
       ordered_at: form.ordered_at || null, deadline: form.deadline || null,
       price: form.price ? Number(form.price) : null, currency: form.currency,
       status: form.status, submission_date: form.submission_date || null, notes: form.notes || null,
@@ -851,15 +1099,19 @@ export default function TaskApp() {
       values: payload,
       tagIds: form.tagIds, createdAt,
     };
+    // タスク本体が保存済みかどうか（部分失敗の案内文言に使う）
+    let taskPersisted = false;
     try {
       let savedTask: Task;
       let uploadedImages: TaskImage[] = [];
+      let failedImageCount = 0;
       if (!isOnline || !navigator.onLine) {
         await storeOfflineChange(change);
         pendingImages.forEach(image => URL.revokeObjectURL(image.previewUrl));
         setPendingImages([]);
         setShowForm(false);
         setEditId(null);
+        setNewTaskId(null);
         if (pendingImages.length > 0) {
           alert("タスクの内容は端末に保存しました。画像は保存されていないため、オンライン復帰後にタスク詳細から追加してください。");
         }
@@ -871,10 +1123,9 @@ export default function TaskApp() {
         const tagsChanged =
           previousTagIds.length !== form.tagIds.length ||
           previousTagIds.some(id => !form.tagIds.includes(id));
-        const [updatedTask] = await Promise.all([
-          updateTask(editId, payload),
-          tagsChanged ? setTaskTags(editId, form.tagIds) : Promise.resolve(),
-        ]);
+        const updatedTask = await updateTask(editId, payload);
+        taskPersisted = true;
+        if (tagsChanged) await setTaskTags(editId, form.tagIds);
         savedTask = {
           ...existingTask,
           ...updatedTask,
@@ -883,6 +1134,7 @@ export default function TaskApp() {
         };
       } else {
         const newTask = await createTask(payload, taskId);
+        taskPersisted = true;
         if (form.tagIds.length > 0) await setTaskTags(taskId, form.tagIds, []);
         savedTask = { ...newTask, images: [], tag_ids: form.tagIds };
         if (pendingImages.length > 0) {
@@ -891,6 +1143,7 @@ export default function TaskApp() {
               uploadedImages.push(await uploadImage(newTask.id, pi.file, pi.imageType, plan));
             } catch (error) {
               if (isNetworkUnavailable(error)) throw error;
+              failedImageCount += 1;
             }
             URL.revokeObjectURL(pi.previewUrl);
           }
@@ -914,7 +1167,10 @@ export default function TaskApp() {
       }).catch(error => {
         console.error("オフライン用データの保存に失敗しました", error);
       });
-      setShowForm(false); setEditId(null);
+      setShowForm(false); setEditId(null); setNewTaskId(null);
+      if (failedImageCount > 0) {
+        alert(`タスクは登録しましたが、画像${failedImageCount}枚のアップロードに失敗しました。タスク詳細から再度追加してください。`);
+      }
     } catch (error) {
       if (isNetworkUnavailable(error)) {
         try {
@@ -923,6 +1179,7 @@ export default function TaskApp() {
           setPendingImages([]);
           setShowForm(false);
           setEditId(null);
+          setNewTaskId(null);
           if (pendingImages.length > 0) {
             alert("タスクの内容は端末に保存しました。通信エラーのため画像は未保存です。オンライン復帰後にタスク詳細から追加してください。");
           }
@@ -930,6 +1187,10 @@ export default function TaskApp() {
           console.error("オフライン保存に失敗しました", storageError);
           alert("通信に失敗し、端末にも保存できませんでした。入力内容をコピーしてから再度お試しください。");
         }
+      } else if (taskPersisted) {
+        alert(editId
+          ? "タスクの内容は保存されましたが、タグの保存に失敗しました。再度保存するとタグも反映されます。"
+          : "タスクは登録されましたが、タグの保存に失敗しました。再度保存しても同じタスクが更新され、重複はしません。");
       } else {
         alert(error instanceof Error && /タグ/.test(error.message) ? error.message : "保存に失敗しました");
       }
@@ -1030,13 +1291,15 @@ export default function TaskApp() {
   );
 
   return (
-    <div style={{ minHeight: "100vh" }} onClick={() => setShowUserMenu(false)}>
+    <div className="app-shell" onClick={() => setShowUserMenu(false)}>
 
       {/* Header */}
       <header className="app-header">
+        <div className="app-header-inner">
         <div className="brand">
-          <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-0.01em" }}>ツクリスト</div>
-          <div className="tagline">納期管理</div>
+          <span className="brand-logo">ツクリスト</span>
+          <span className="tagline">納期管理</span>
+          {profile && <PlanBadge plan={profile.plan} />}
         </div>
 
         <div className="row" style={{ gap: 16, flexWrap: "wrap" }}>
@@ -1086,11 +1349,11 @@ export default function TaskApp() {
           </div>
 
           <button onClick={openNew} className="btn btn-primary btn-sm">
-            <Icon name="plus" size={15} /> 新規登録
+            <Icon name="plus" size={15} /> タスクを追加
           </button>
 
           {/* ユーザーメニュー */}
-          <div style={{ position: "relative" }} onClick={e => e.stopPropagation()}>
+          <div className="user-menu-wrap" style={{ position: "relative" }} onClick={e => e.stopPropagation()}>
             <button onClick={() => setShowUserMenu(v => !v)}
               className="row" style={{
                 gap: 8, background: "rgba(255,255,255,0.06)",
@@ -1184,6 +1447,7 @@ export default function TaskApp() {
             )}
           </div>
         </div>
+      </div>
       </header>
 
       {checkoutSync && (
@@ -1223,10 +1487,17 @@ export default function TaskApp() {
               {!isOnline && pendingChangesCount === 0 && "同期前の変更はありません。"}
               {offlineMessage ? ` ${offlineMessage}` : ""}
             </span>
-            {isOnline && pendingChangesCount > 0 && (
-              <button onClick={() => void load()} disabled={syncing} className="btn btn-secondary btn-sm">
-                {syncing ? "同期中…" : "今すぐ同期"}
-              </button>
+            {pendingChangesCount > 0 && (
+              <span className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                {isOnline && (
+                  <button onClick={() => void load()} disabled={syncing} className="btn btn-secondary btn-sm">
+                    {syncing ? "同期中…" : "今すぐ同期"}
+                  </button>
+                )}
+                <button onClick={() => void handleDiscardPendingChanges()} disabled={syncing} className="btn btn-secondary btn-sm">
+                  同期待ちを破棄
+                </button>
+              </span>
             )}
           </div>
         </div>
@@ -1260,7 +1531,11 @@ export default function TaskApp() {
       <TaskSearchBar search={search} tags={tags} />
 
       {/* 表示切替（リスト / カレンダー） */}
-      <div className="container row" style={{ justifyContent: "flex-end", paddingTop: 12 }}>
+      <div className="container row" style={{ justifyContent: "flex-end", paddingTop: 12, gap: 8, flexWrap: "wrap" }}>
+        <button onClick={handleExportCsv} disabled={filtered.length === 0}
+          className="btn btn-secondary btn-sm" title="絞り込み結果をCSVでダウンロード">
+          CSVエクスポート（{filtered.length}件）
+        </button>
         <div className="seg" role="group" aria-label="表示形式">
           <button className={view === "list" ? "on" : ""} aria-pressed={view === "list"} onClick={() => changeView("list")}>リスト</button>
           <button
@@ -1275,17 +1550,38 @@ export default function TaskApp() {
       </div>
 
       {/* リスト / カレンダー */}
-      <main className="container" style={{ paddingTop: 16, paddingBottom: 60, maxWidth: 900 }}>
+      <main className="container task-main" style={{ paddingTop: 16, paddingBottom: 60 }}>
         {view === "calendar" && hasCalendarAccess ? (
           <TaskCalendar tasks={filtered} onSelect={id => setDetailId(id)} />
         ) : (
           <>
             {filtered.length === 0 && (
               <div style={{ textAlign: "center", color: "var(--meta)", marginTop: 60, fontSize: 14 }}>
-                {loadingRemainingTasks ? "検索対象を読み込み中…" : "タスクがありません"}
+                {loadingRemainingTasks ? (
+                  "検索対象を読み込み中…"
+                ) : tasks.length === 0 ? (
+                  <>
+                    <div style={{ marginBottom: 16 }}>まだタスクがありません。最初のタスクを追加してみましょう。</div>
+                    <div className="row" style={{ justifyContent: "center", gap: 10, flexWrap: "wrap" }}>
+                      <button onClick={openNew} className="btn btn-primary btn-sm">
+                        <Icon name="plus" size={15} /> タスクを追加
+                      </button>
+                      <a href="/guide" className="btn btn-secondary btn-sm">使い方を見る</a>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div style={{ marginBottom: 16 }}>条件に一致するタスクがありません</div>
+                    {hasActiveFilters && (
+                      <button onClick={clearAllFilters} className="btn btn-secondary btn-sm">
+                        条件をクリア
+                      </button>
+                    )}
+                  </>
+                )}
               </div>
             )}
-            <div style={{ display: "grid", gap: 10 }}>
+            <div className="task-grid">
               {displayedTasks.map(t => (
                 <TaskListCard
                   key={t.id}
@@ -1355,11 +1651,12 @@ export default function TaskApp() {
                   ))}
                 </tbody>
               </table>
-              <ImageSection task={detailItem} plan={plan} isOnline={isOnline} onUpdated={load} />
+              <ImageSection task={detailItem} plan={plan} isOnline={isOnline} totalImageCount={imageCount} onUpdated={load} />
             </div>
             <div className="modal-footer">
               <div className="row" style={{ gap: 10, marginTop: 16 }}>
                 <button onClick={() => openEdit(detailItem)} className="btn btn-primary" style={{ flex: 1 }}>編集</button>
+                <button onClick={() => openDuplicate(detailItem)} className="btn btn-secondary" style={{ flex: 1 }}>複製</button>
                 <button onClick={() => setDeleteConfirm(detailItem.id)} className="btn btn-danger" style={{ flex: 1 }}>削除</button>
               </div>
             </div>
@@ -1386,7 +1683,7 @@ export default function TaskApp() {
         isGoogleLinked={isGoogleLinked}
         linking={linking}
         isAdmin={!!profile?.is_admin}
-        onEditName={() => { setShowAccountSettings(false); setNameInput(profile?.display_name ?? ""); setShowNameEdit(true); }}
+        onEditName={() => { setShowAccountSettings(false); setNameInput(profile?.display_name ?? ""); setNameError(null); setShowNameEdit(true); }}
         onPassword={() => { setShowAccountSettings(false); openPasswordModal(); }}
         onLinkGoogle={() => { setShowAccountSettings(false); void handleLinkGoogle(); }}
         onUnlinkGoogle={() => { setShowAccountSettings(false); requestUnlinkGoogle(); }}
@@ -1441,6 +1738,11 @@ export default function TaskApp() {
               className="input"
               style={{ marginBottom: 16 }}
             />
+            {nameError && (
+              <div role="alert" style={{ marginBottom: 16, fontSize: 13, color: "var(--danger)", lineHeight: 1.6 }}>
+                {nameError}
+              </div>
+            )}
             <div className="row" style={{ gap: 10 }}>
               <button onClick={() => setShowNameEdit(false)} className="btn btn-secondary" style={{ flex: 1 }}>
                 キャンセル
@@ -1667,7 +1969,7 @@ export default function TaskApp() {
       {/* フォームモーダル */}
       {showForm && (
         <div className="modal-overlay" style={{ touchAction: "none" }}
-          onClick={() => { pendingImages.forEach(pi => URL.revokeObjectURL(pi.previewUrl)); setPendingImages([]); setShowForm(false); setEditId(null); }}>
+          onClick={() => { pendingImages.forEach(pi => URL.revokeObjectURL(pi.previewUrl)); setPendingImages([]); setShowForm(false); setEditId(null); setNewTaskId(null); }}>
           <div role="dialog" aria-modal="true" className="modal-sheet" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <div style={{ fontWeight: 600, fontSize: 19, marginBottom: 12 }}>
@@ -1771,10 +2073,16 @@ export default function TaskApp() {
                           color: atLimit ? "var(--danger)" : "var(--accent)",
                         }}>
                           {!isOnline ? "オンライン時に画像を追加できます" : atLimit ? `上限に達しています（${limit}枚）` : "画像を追加"}
-                          <input type="file" accept="image/*" disabled={!isOnline || atLimit} style={{ display: "none" }}
+                          <input type="file" accept={IMAGE_ACCEPT} disabled={!isOnline || atLimit} style={{ display: "none" }}
                             onChange={e => {
                               const file = e.target.files?.[0];
                               if (!file) return;
+                              const validationError = validateImageFile(file);
+                              if (validationError) {
+                                alert(validationError);
+                                e.target.value = "";
+                                return;
+                              }
                               const previewUrl = URL.createObjectURL(file);
                               setPendingImages(prev => [...prev, {
                                 id: `${Date.now()}-${Math.random()}`,
@@ -1801,13 +2109,54 @@ export default function TaskApp() {
                 <button onClick={() => {
                   pendingImages.forEach(pi => URL.revokeObjectURL(pi.previewUrl));
                   setPendingImages([]);
-                  setShowForm(false); setEditId(null);
+                  setShowForm(false); setEditId(null); setNewTaskId(null);
                 }} className="btn btn-secondary" style={{ flex: 1 }}>キャンセル</button>
-                <button onClick={handleSave} disabled={!form.title || !form.assigneeName || saving} className="btn btn-primary" style={{ flex: 2 }}>
+                <button onClick={handleSave} disabled={!form.title.trim() || !form.assigneeName.trim() || saving} className="btn btn-primary" style={{ flex: 2 }}>
                   {saving
                     ? (pendingImages.length > 0 && !editId ? `登録・画像アップロード中…` : "保存中…")
                     : editId ? "更新する" : pendingImages.length > 0 ? `登録する（画像${pendingImages.length}枚）` : "登録する"
                   }
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ゲストデータの取り込み確認 */}
+      {guestImportTasks && guestImportTasks.length > 0 && (
+        <div className="modal-overlay">
+          <div role="dialog" aria-modal="true" aria-label="ゲストデータの取り込み確認" className="modal-compact" style={{ maxWidth: 420 }}>
+            <div style={{ fontWeight: 600, fontSize: 17, marginBottom: 10 }}>ゲストモードのデータを引き継ぎますか？</div>
+            <div style={{ color: "var(--fg-2)", fontSize: 14, lineHeight: 1.8, marginBottom: 16 }}>
+              このブラウザのゲストモードに、タスク{guestImportTasks.length}件
+              {guestImageCount(guestImportTasks) > 0 && <>と画像{guestImageCount(guestImportTasks)}枚</>}
+              が保存されています。アカウントに取り込むと、通知や端末間同期も使えるようになります。
+              画像はプランの上限（{plan === "premium" ? "無制限" : `${PLAN_LIMITS[plan].imageLimit}枚`}）の範囲で取り込みます。
+            </div>
+            <label className="row" style={{ gap: 8, fontSize: 14, marginBottom: 16, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={guestDeleteAfterImport}
+                onChange={e => setGuestDeleteAfterImport(e.target.checked)}
+              />
+              取り込み後にゲストデータを削除する
+            </label>
+            {guestImportError && (
+              <div role="alert" style={{ color: "var(--danger)", fontSize: 13, lineHeight: 1.7, marginBottom: 16 }}>
+                {guestImportError}
+              </div>
+            )}
+            <div style={{ display: "grid", gap: 10 }}>
+              <button onClick={handleGuestImport} disabled={guestImporting || !isOnline} className="btn btn-primary">
+                {guestImporting ? "取り込み中…" : "アカウントに取り込む"}
+              </button>
+              <div className="row" style={{ gap: 10 }}>
+                <button onClick={handleGuestImportDismiss} disabled={guestImporting} className="btn btn-secondary" style={{ flex: 1 }}>
+                  今はしない
+                </button>
+                <button onClick={handleGuestImportDelete} disabled={guestImporting} className="btn btn-danger" style={{ flex: 1 }}>
+                  ゲストデータを削除
                 </button>
               </div>
             </div>
@@ -1833,6 +2182,7 @@ export default function TaskApp() {
         hasUnreadRelease={notifications.hasUnreadRelease}
         loading={notifications.loading}
         onMarkAnnouncementRead={notifications.markAnnouncementRead}
+        onMarkAllAnnouncementsRead={notifications.markAllAnnouncementsRead}
         onMarkReleasesRead={notifications.markReleasesRead}
       />
 

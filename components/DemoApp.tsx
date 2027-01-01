@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import ContactModal from "@/components/ContactModal";
 import NotificationsModal from "@/components/NotificationsModal";
@@ -12,6 +12,14 @@ import {
   Field, DateField, StatusBadge, TaskListCard, Icon, cx,
 } from "@/components/TaskShared";
 import { TaskSearchBar } from "@/components/TaskSearchBar";
+import { buildCsv } from "@/lib/csv";
+import {
+  GUEST_MAX_TASKS, GUEST_MAX_IMAGES_PER_TASK, GUEST_MAX_IMAGES_TOTAL,
+  GUEST_MAX_IMAGE_DATA_CHARS,
+  loadGuestTasks, saveGuestTasks, clearGuestTasks,
+  guestImageCount, guestImageDataChars, compressGuestImage,
+  type GuestTask, type GuestImage,
+} from "@/lib/guest-tasks";
 
 const TaskCalendar = dynamic(() => import("@/components/TaskCalendar"), { ssr: false });
 
@@ -22,32 +30,14 @@ const TaskCalendar = dynamic(() => import("@/components/TaskCalendar"), { ssr: f
 // components/TaskSearchBar.tsx からimportしている。見た目は
 // app/globals.css・app/components.css の共通クラスのみで構成する。
 //
+// ゲストモード: タスクと圧縮済み画像を localStorage に保存し、リロード・再訪でも残る。
+// サーバーには送られない。納期通知・端末間同期・共有ページはログイン／有料の特典。
 // 画像アップロード・プラン制限まわりはTaskAppがSupabase Storage・
-// 実際の課金プランを使うのに対し、ここは完全にメモリのみ（URL.createObjectURL）
-// で完結させているため、意図的に共通化していない。
+// 実際の課金プランを使うのに対し、ここはブラウザ内保存で完結するため、
+// 意図的に共通化していない。
 // ============================================================
 
-// ---- デモ専用の型定義 ----
-interface DemoImage {
-  id: string;
-  objectUrl: string;
-  imageType: ImageType;
-  fileName: string;
-}
-
-interface DemoTask {
-  id: string;
-  title: string;
-  assignee_name: string;
-  contact?: string;
-  ordered_at?: string;
-  deadline?: string;
-  submission_date?: string;
-  price?: number;
-  status: TaskStatus;
-  notes?: string;
-  images: DemoImage[];
-}
+// ---- ゲスト専用の型は lib/guest-tasks.ts（GuestTask / GuestImage）----
 
 type FormValues = {
   title: string; assigneeName: string; contact: string;
@@ -60,19 +50,21 @@ const EMPTY_FORM: FormValues = {
   submission_date: "", price: "", status: "pending", notes: "",
 };
 
-const DEMO_MAX_IMAGES = 3;
-
 function uid() { return Math.random().toString(36).slice(2) + Date.now().toString(36); }
 
-function DemoImageSection({ task, onChange }: {
-  task: DemoTask;
-  onChange: (images: DemoImage[]) => void;
+function GuestImageSection({ task, totalImageCount, totalImageChars, onChange }: {
+  task: GuestTask;
+  totalImageCount: number;
+  totalImageChars: number;
+  onChange: (images: GuestImage[]) => void;
 }) {
   const [imageType, setImageType] = useState<ImageType>("preview");
   const [preview, setPreview] = useState<string | null>(null);
   const [previewFileName, setPreviewFileName] = useState<string>("");
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const images = task.images;
-  const atLimit = images.length >= DEMO_MAX_IMAGES;
+  const atLimit = images.length >= GUEST_MAX_IMAGES_PER_TASK || totalImageCount >= GUEST_MAX_IMAGES_TOTAL;
 
   function handleDownload(url: string, fileName: string) {
     const a = document.createElement("a");
@@ -81,23 +73,33 @@ function DemoImageSection({ task, onChange }: {
     a.click();
   }
 
-  function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file || atLimit) return;
-    const objectUrl = URL.createObjectURL(file);
-    onChange([...images, { id: uid(), objectUrl, imageType, fileName: file.name }]);
     e.target.value = "";
+    if (!file || atLimit || adding) return;
+    setAdding(true);
+    setImageError(null);
+    try {
+      const dataUrl = await compressGuestImage(file);
+      if (totalImageChars + dataUrl.length > GUEST_MAX_IMAGE_DATA_CHARS) {
+        setImageError("ゲストモードの画像保存容量の上限に達しています。画像を減らすか、登録してご利用ください。");
+        return;
+      }
+      onChange([...images, { id: uid(), dataUrl, imageType, fileName: file.name }]);
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : "画像を保存できませんでした。");
+    } finally {
+      setAdding(false);
+    }
   }
 
   function handleDelete(id: string) {
-    const img = images.find(i => i.id === id);
-    if (img) URL.revokeObjectURL(img.objectUrl);
     onChange(images.filter(i => i.id !== id));
   }
 
   return (
     <div style={{ marginTop: 24 }}>
-      <div className="field-label" style={{ marginBottom: 12 }}>添付画像（デモ: 最大{DEMO_MAX_IMAGES}枚）</div>
+      <div className="field-label" style={{ marginBottom: 12 }}>添付画像（ゲスト: 1タスク最大{GUEST_MAX_IMAGES_PER_TASK}枚・全体{GUEST_MAX_IMAGES_TOTAL}枚まで、このブラウザに保存）</div>
       {images.length > 0 && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(100px,1fr))", gap: 8, marginBottom: 12 }}>
           {images.map(img => {
@@ -105,14 +107,14 @@ function DemoImageSection({ task, onChange }: {
             return (
               <div key={img.id} style={{ position: "relative", borderRadius: "var(--radius-md)", overflow: "hidden", border: "1px solid var(--border-soft)", background: "var(--surface)" }}>
                 {/* eslint-disable-next-line @next/next/no-img-element -- ブラウザ内の一時URL（blob:）のプレビューのため、画像最適化の対象外 */}
-                <img src={img.objectUrl} alt={img.fileName} onClick={() => { setPreview(img.objectUrl); setPreviewFileName(img.fileName); }}
+                <img src={img.dataUrl} alt={img.fileName} onClick={() => { setPreview(img.dataUrl); setPreviewFileName(img.fileName); }}
                   style={{ width: "100%", aspectRatio: "1", objectFit: "cover", cursor: "pointer" }} />
                 <div className="tag" style={{ position: "absolute", top: 4, left: 4 }}>{typeLabel}</div>
                 <button onClick={() => handleDelete(img.id)} className="icon-btn"
                   style={{ position: "absolute", top: 4, right: 4, width: 22, height: 22, background: "rgba(0,0,0,0.55)", border: "none" }}>
                   <Icon name="close" size={12} />
                 </button>
-                <button onClick={e => { e.stopPropagation(); handleDownload(img.objectUrl, img.fileName); }}
+                <button onClick={e => { e.stopPropagation(); handleDownload(img.dataUrl, img.fileName); }}
                   title="ダウンロード" className="icon-btn"
                   style={{ position: "absolute", bottom: 4, right: 4, width: 22, height: 22, background: "rgba(0,0,0,0.55)", border: "none" }}>
                   <Icon name="download" size={12} />
@@ -131,10 +133,11 @@ function DemoImageSection({ task, onChange }: {
           borderStyle: "dashed", cursor: atLimit ? "not-allowed" : "pointer",
           color: atLimit ? "var(--danger)" : "var(--accent)",
         }}>
-          {atLimit ? `上限に達しました（${DEMO_MAX_IMAGES}枚）` : "画像を追加"}
-          <input type="file" accept="image/*" onChange={handleUpload} disabled={atLimit} style={{ display: "none" }} />
+          {adding ? "保存中…" : atLimit ? `上限に達しました（全体${GUEST_MAX_IMAGES_TOTAL}枚まで）` : "画像を追加"}
+          <input type="file" accept="image/*" onChange={handleUpload} disabled={atLimit || adding} style={{ display: "none" }} />
         </label>
       </div>
+      {imageError && <div style={{ color: "var(--danger)", fontSize: 13, marginTop: 8 }}>{imageError}</div>}
       {preview && (
         <div onClick={() => setPreview(null)} style={{ position: "fixed", inset: 0, background: "rgba(11,11,15,0.85)", zIndex: 500, display: "flex", alignItems: "center", justifyContent: "center", cursor: "zoom-out" }}>
           {/* eslint-disable-next-line @next/next/no-img-element -- ブラウザ内の一時URL（blob:）のプレビューのため、画像最適化の対象外 */}
@@ -155,7 +158,7 @@ export default function DemoApp({ returnPath, onBack }: {
   returnPath: string | null;
   onBack: () => void;
 }) {
-  const [tasks, setTasks] = useState<DemoTask[]>([]);
+  const [tasks, setTasks] = useState<GuestTask[]>([]);
   const search = useTaskSearch(tasks);
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -171,9 +174,34 @@ export default function DemoApp({ returnPath, onBack }: {
     "配信用バナー",
     "アイコンデザイン",
   ]);
-  const [pendingImages, setPendingImages] = useState<DemoImage[]>([]);
+  const [pendingImages, setPendingImages] = useState<GuestImage[]>([]);
   const [pendingImageType, setPendingImageType] = useState<ImageType>("preview");
+  const [pendingImageError, setPendingImageError] = useState<string | null>(null);
   const [view, setView] = useState<"list" | "calendar">("list");
+  const [loaded, setLoaded] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const loadedRef = useRef(false);
+
+  // 初回読み込み（読み込み前に空配列で上書きしないよう loaded でガードする）
+  useEffect(() => {
+    const result = loadGuestTasks();
+    setTasks(result.tasks);
+    if (result.error) setStorageError(result.error);
+    loadedRef.current = true;
+    setLoaded(true);
+  }, []);
+
+  // 変更のたびに localStorage へ保存。失敗（容量超過等）は画面に表示する
+  useEffect(() => {
+    if (!loadedRef.current) return;
+    try {
+      saveGuestTasks(tasks);
+      setStorageError(prev => (prev && prev.startsWith("ゲストデータを保存できませんでした") ? null : prev));
+    } catch {
+      setStorageError("ゲストデータを保存できませんでした。ブラウザの保存容量が不足している可能性があります。画像やタスクを減らすか、登録してご利用ください。");
+    }
+  }, [tasks]);
 
   const notifications = useNotifications(null, null);
 
@@ -187,8 +215,14 @@ export default function DemoApp({ returnPath, onBack }: {
 
   const detailItem = detailId ? tasks.find(t => t.id === detailId) ?? null : null;
 
-  function openNew() { setForm(EMPTY_FORM); setEditId(null); setPendingImages([]); setPendingImageType("preview"); setShowForm(true); }
-  function openEdit(t: DemoTask) {
+  function openNew() {
+    if (tasks.length >= GUEST_MAX_TASKS) {
+      setStorageError(`ゲストモードではタスクは${GUEST_MAX_TASKS}件までです。登録すると件数の上限なく使えます。`);
+      return;
+    }
+    setForm(EMPTY_FORM); setEditId(null); setPendingImages([]); setPendingImageType("preview"); setPendingImageError(null); setShowForm(true);
+  }
+  function openEdit(t: GuestTask) {
     setForm({
       title: t.title, assigneeName: t.assignee_name, contact: t.contact ?? "", ordered_at: t.ordered_at ?? "",
       deadline: t.deadline ?? "", submission_date: t.submission_date ?? "",
@@ -199,14 +233,18 @@ export default function DemoApp({ returnPath, onBack }: {
 
   function handleSave() {
     if (!form.title || !form.assigneeName) return;
-    const payload: DemoTask = {
+    const now = new Date().toISOString();
+    const existing = editId ? tasks.find(t => t.id === editId) : undefined;
+    const payload: GuestTask = {
       id: editId ?? uid(),
+      created_at: existing?.created_at ?? now,
+      updated_at: now,
       title: form.title, assignee_name: form.assigneeName, contact: form.contact || undefined,
       ordered_at: form.ordered_at || undefined, deadline: form.deadline || undefined,
       submission_date: form.submission_date || undefined,
       price: form.price ? Number(form.price) : undefined,
       status: form.status, notes: form.notes || undefined,
-      images: editId ? (tasks.find(t => t.id === editId)?.images ?? []) : pendingImages,
+      images: editId ? (existing?.images ?? []) : pendingImages,
     };
     if (editId) {
       setTasks(prev => prev.map(t => t.id === editId ? payload : t));
@@ -218,41 +256,78 @@ export default function DemoApp({ returnPath, onBack }: {
   }
 
   function handleDelete(id: string) {
-    const t = tasks.find(t => t.id === id);
-    t?.images.forEach(img => URL.revokeObjectURL(img.objectUrl));
     setTasks(prev => prev.filter(t => t.id !== id));
     setDeleteConfirm(null); setDetailId(null);
   }
 
-  function handleImagesChange(taskId: string, images: DemoImage[]) {
-    setTasks(prev => prev.map(t => t.id === taskId ? { ...t, images } : t));
+  function handleImagesChange(taskId: string, images: GuestImage[]) {
+    setTasks(prev => prev.map(t => t.id === taskId ? { ...t, images, updated_at: new Date().toISOString() } : t));
   }
 
-  function refreshDemo() {
-    const url = new URL(window.location.href);
-    url.searchParams.set("demo", "1");
-    window.location.assign(url.toString());
+  function handleClearAll() {
+    try {
+      clearGuestTasks();
+    } catch { /* 消せなくても画面上は空にする */ }
+    setTasks([]);
+    setShowClearConfirm(false);
+    setDetailId(null);
+    setStorageError(null);
+  }
+
+  // 絞り込み済みリストをCSVでダウンロードする（ログイン側と同じ lib/csv を使用）
+  function handleExportCsv() {
+    const statusLabel = (status: TaskStatus) => STATUSES.find(s => s.key === status)?.label ?? status;
+    const rows: (string | number | null)[][] = [
+      ["件名", "依頼先名", "SNS/連絡先", "ステータス", "依頼日", "納期", "提出日", "金額", "通貨", "メモ"],
+      ...filtered.map(t => [
+        t.title, t.assignee_name, t.contact ?? "", statusLabel(t.status),
+        t.ordered_at ?? "", t.deadline ?? "", t.submission_date ?? "",
+        t.price ?? null, "JPY", t.notes ?? "",
+      ]),
+    ];
+    const blob = new Blob([buildCsv(rows)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `tsukurist-guest-tasks-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   }
 
   return (
     <div style={{ minHeight: "100vh" }} onClick={() => setShowUserMenu(false)}>
 
-      {/* デモバナー */}
-      <div className="row" style={{
-        background: "var(--fg)", color: "var(--bg)",
-        justifyContent: "center", padding: "10px 16px", fontSize: 13, fontWeight: 600, gap: 16, flexWrap: "wrap"
-      }}>
-        デモモード中 — データはリロードで消えます。
-        <button onClick={onBack} disabled={!returnPath} className="btn btn-inverse-outline btn-sm">
-          {returnPath === "/pricing" ? "課金ページに戻る" : "ログイン画面に戻る"}
-        </button>
+      {/* ゲストモードの案内バナー */}
+      <div className="guest-banner">
+        <span className="guest-banner-text">
+          <strong>ゲストモード</strong> — 登録なしで使えます。データはこのブラウザに保存されます。
+        </span>
+        <span className="row guest-banner-actions" style={{ gap: 8, flexWrap: "wrap" }}>
+          <a href="/login?mode=signup" className="btn btn-inverse-outline btn-sm" style={{ textDecoration: "none" }}>
+            無料で登録する
+          </a>
+          <button onClick={onBack} disabled={!returnPath} className="btn btn-inverse-outline btn-sm">
+            {returnPath === "/pricing" ? "課金ページに戻る" : "ログインする"}
+          </button>
+        </span>
       </div>
+      {storageError && (
+        <div role="alert" style={{
+          background: "var(--danger-bg, #fdecec)", color: "var(--danger)",
+          padding: "10px 16px", fontSize: 13, textAlign: "center",
+        }}>
+          {storageError}
+        </div>
+      )}
 
       {/* Header */}
       <header className="app-header">
+        <div className="app-header-inner">
         <div className="brand">
-          <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-0.01em" }}>ツクリスト</div>
-          <div className="tagline">納期管理</div>
+          <span className="brand-logo">ツクリスト</span>
+          <span className="tagline">納期管理</span>
         </div>
         <div className="row demo-header-actions" style={{ gap: 16, flexWrap: "wrap" }}>
           <div className="row" style={{ gap: 16 }}>
@@ -266,7 +341,7 @@ export default function DemoApp({ returnPath, onBack }: {
           <button onClick={() => setShowContact(true)} className="icon-btn" title="お問い合わせ">
             <Icon name="mail" size={17} />
           </button>
-          <button onClick={refreshDemo} className="icon-btn" title="画面を更新" aria-label="画面を更新">
+          <button onClick={() => window.location.reload()} className="icon-btn" title="画面を更新" aria-label="画面を更新">
             <Icon name="refresh" size={17} />
           </button>
           <button onClick={() => setShowNotifications(true)} className="icon-btn" title="お知らせ">
@@ -276,9 +351,9 @@ export default function DemoApp({ returnPath, onBack }: {
             <Icon name="link" size={15} /> 共有ページのサンプル
           </button>
           <button onClick={openNew} className="btn btn-primary btn-sm">
-            <Icon name="plus" size={15} /> 新規登録
+            <Icon name="plus" size={15} /> タスクを追加
           </button>
-          <div style={{ position: "relative" }} onClick={e => e.stopPropagation()}>
+          <div className="user-menu-wrap" style={{ position: "relative" }} onClick={e => e.stopPropagation()}>
             <button onClick={() => setShowUserMenu(v => !v)}
               className="row" style={{
                 gap: 8, background: "rgba(255,255,255,0.06)",
@@ -288,25 +363,36 @@ export default function DemoApp({ returnPath, onBack }: {
               <div style={{
                 width: 26, height: 26, borderRadius: "50%", background: "var(--accent)",
                 display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 600
-              }}>D</div>
-              <span>デモユーザー</span>
+              }}>G</div>
+              <span>ゲスト</span>
               <Icon name="chevronDown" size={13} />
             </button>
             {showUserMenu && (
               <div className="user-menu">
                 <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-soft)" }}>
-                  <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>デモモード</div>
-                  <span className="badge badge-accent">無料プラン相当</span>
+                  <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>ゲストモード（このブラウザに保存中）</div>
+                  <span className="badge badge-accent">タスク{tasks.length} / {GUEST_MAX_TASKS}件・画像{guestImageCount(tasks)} / {GUEST_MAX_IMAGES_TOTAL}枚</span>
                 </div>
+                <a href="/login?mode=signup" className="user-menu-item" style={{ display: "block", textDecoration: "none" }}>
+                  無料で登録して引き継ぐ
+                </a>
+                <button className="user-menu-item" onClick={() => { setShowUserMenu(false); setShowClearConfirm(true); }}>
+                  ゲストデータをすべて削除
+                </button>
               </div>
             )}
           </div>
         </div>
+      </div>
       </header>
 
       <TaskSearchBar search={search} />
 
-      <div className="container row" style={{ justifyContent: "flex-end", paddingTop: 12 }}>
+      <div className="container row" style={{ justifyContent: "space-between", paddingTop: 12, flexWrap: "wrap", gap: 8 }}>
+        <button onClick={handleExportCsv} disabled={filtered.length === 0}
+          className="btn btn-secondary btn-sm" title="絞り込み結果をCSVでダウンロード">
+          CSVエクスポート（{filtered.length}件）
+        </button>
         <div className="seg" role="group" aria-label="表示形式">
           <button className={view === "list" ? "on" : ""} aria-pressed={view === "list"} onClick={() => setView("list")}>リスト</button>
           <button className={view === "calendar" ? "on" : ""} aria-pressed={view === "calendar"} onClick={() => setView("calendar")}>
@@ -320,10 +406,10 @@ export default function DemoApp({ returnPath, onBack }: {
           <TaskCalendar tasks={filtered} onSelect={id => setDetailId(id)} />
         ) : (
           <>
-            {filtered.length === 0 && (
+            {loaded && filtered.length === 0 && (
               <div style={{ textAlign: "center", marginTop: 60 }}>
                 <div style={{ color: "var(--meta)", fontSize: 14, marginBottom: 8 }}>タスクがありません</div>
-                <div className="text-meta">「新規登録」からタスクを追加してみてください</div>
+                <div className="text-meta">「タスクを追加」から、登録なしでそのまま使い始められます。入力内容はこのブラウザに保存されます。</div>
               </div>
             )}
             <div style={{ display: "grid", gap: 10 }}>
@@ -337,7 +423,7 @@ export default function DemoApp({ returnPath, onBack }: {
                   deadline={t.deadline}
                   price={t.price}
                   imageCount={t.images.length}
-                  thumbnailUrl={t.images[0]?.objectUrl}
+                  thumbnailUrl={t.images[0]?.dataUrl}
                   onClick={() => setDetailId(t.id)}
                 />
               ))}
@@ -381,8 +467,10 @@ export default function DemoApp({ returnPath, onBack }: {
                   ))}
                 </tbody>
               </table>
-              <DemoImageSection
+              <GuestImageSection
                 task={detailItem}
+                totalImageCount={guestImageCount(tasks)}
+                totalImageChars={guestImageDataChars(tasks)}
                 onChange={images => handleImagesChange(detailItem.id, images)}
               />
             </div>
@@ -413,7 +501,7 @@ export default function DemoApp({ returnPath, onBack }: {
       {/* フォームモーダル */}
       {showForm && (
         <div className="modal-overlay demo-modal-overlay" style={{ touchAction: "none" }}
-          onClick={() => { pendingImages.forEach(pi => URL.revokeObjectURL(pi.objectUrl)); setPendingImages([]); setShowForm(false); setEditId(null); }}>
+          onClick={() => { setPendingImages([]); setShowForm(false); setEditId(null); }}>
           <div role="dialog" aria-modal="true" className="modal-sheet" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <div style={{ fontWeight: 600, fontSize: 19, marginBottom: 12 }}>
@@ -458,15 +546,12 @@ export default function DemoApp({ returnPath, onBack }: {
                         {pendingImages.map(pi => (
                           <div key={pi.id} style={{ position: "relative", borderRadius: "var(--radius-md)", overflow: "hidden", border: "1px solid var(--border-soft)", background: "var(--surface)" }}>
                             {/* eslint-disable-next-line @next/next/no-img-element -- ブラウザ内の一時URL（blob:）のプレビューのため、画像最適化の対象外 */}
-                            <img src={pi.objectUrl} alt={pi.fileName} style={{ width: "100%", aspectRatio: "1", objectFit: "cover" }} />
+                            <img src={pi.dataUrl} alt={pi.fileName} style={{ width: "100%", aspectRatio: "1", objectFit: "cover" }} />
                             <div className="tag" style={{ position: "absolute", top: 3, left: 3 }}>
                               {IMAGE_TYPES.find(t => t.key === pi.imageType)?.label}
                             </div>
                             <button type="button"
-                              onClick={() => {
-                                URL.revokeObjectURL(pi.objectUrl);
-                                setPendingImages(prev => prev.filter(x => x.id !== pi.id));
-                              }}
+                              onClick={() => setPendingImages(prev => prev.filter(x => x.id !== pi.id))}
                               className="icon-btn" style={{ position: "absolute", top: 3, right: 3, width: 20, height: 20, background: "rgba(0,0,0,0.55)", border: "none" }}>
                               <Icon name="close" size={11} />
                             </button>
@@ -481,23 +566,34 @@ export default function DemoApp({ returnPath, onBack }: {
                       </select>
                       <label className={cx("btn", "btn-secondary", "grow")} style={{
                         borderStyle: "dashed",
-                        cursor: pendingImages.length >= DEMO_MAX_IMAGES ? "not-allowed" : "pointer",
-                        color: pendingImages.length >= DEMO_MAX_IMAGES ? "var(--danger)" : "var(--accent)",
+                        cursor: pendingImages.length >= GUEST_MAX_IMAGES_PER_TASK || guestImageCount(tasks) + pendingImages.length >= GUEST_MAX_IMAGES_TOTAL ? "not-allowed" : "pointer",
+                        color: pendingImages.length >= GUEST_MAX_IMAGES_PER_TASK || guestImageCount(tasks) + pendingImages.length >= GUEST_MAX_IMAGES_TOTAL ? "var(--danger)" : "var(--accent)",
                       }}>
-                        {pendingImages.length >= DEMO_MAX_IMAGES ? `上限（${DEMO_MAX_IMAGES}枚）` : "画像を追加"}
-                        <input type="file" accept="image/*" disabled={pendingImages.length >= DEMO_MAX_IMAGES} style={{ display: "none" }}
-                          onChange={e => {
+                        {pendingImages.length >= GUEST_MAX_IMAGES_PER_TASK || guestImageCount(tasks) + pendingImages.length >= GUEST_MAX_IMAGES_TOTAL ? `上限（全体${GUEST_MAX_IMAGES_TOTAL}枚まで）` : "画像を追加"}
+                        <input type="file" accept="image/*" disabled={pendingImages.length >= GUEST_MAX_IMAGES_PER_TASK || guestImageCount(tasks) + pendingImages.length >= GUEST_MAX_IMAGES_TOTAL} style={{ display: "none" }}
+                          onChange={async e => {
                             const file = e.target.files?.[0];
-                            if (!file) return;
-                            const objectUrl = URL.createObjectURL(file);
-                            setPendingImages(prev => [...prev, { id: uid(), objectUrl, imageType: pendingImageType, fileName: file.name }]);
                             e.target.value = "";
+                            if (!file) return;
+                            setPendingImageError(null);
+                            try {
+                              const dataUrl = await compressGuestImage(file);
+                              const usedChars = guestImageDataChars(tasks) + pendingImages.reduce((sum, pi) => sum + pi.dataUrl.length, 0);
+                              if (usedChars + dataUrl.length > GUEST_MAX_IMAGE_DATA_CHARS) {
+                                setPendingImageError("ゲストモードの画像保存容量の上限に達しています。画像を減らすか、登録してご利用ください。");
+                                return;
+                              }
+                              setPendingImages(prev => [...prev, { id: uid(), dataUrl, imageType: pendingImageType, fileName: file.name }]);
+                            } catch (err) {
+                              setPendingImageError(err instanceof Error ? err.message : "画像を保存できませんでした。");
+                            }
                           }} />
                       </label>
                     </div>
                     {pendingImages.length > 0 && (
-                      <div className="text-meta" style={{ marginTop: 6 }}>※ 登録ボタンを押すと画像も一緒に保存されます</div>
+                      <div className="text-meta" style={{ marginTop: 6 }}>※ 登録ボタンを押すと画像も一緒にこのブラウザへ保存されます</div>
                     )}
+                    {pendingImageError && <div style={{ color: "var(--danger)", fontSize: 13, marginTop: 6 }}>{pendingImageError}</div>}
                   </Field>
                 )}
               </div>
@@ -505,7 +601,6 @@ export default function DemoApp({ returnPath, onBack }: {
             <div className="modal-footer">
               <div className="row" style={{ gap: 10, marginTop: 16 }}>
                 <button onClick={() => {
-                  pendingImages.forEach(pi => URL.revokeObjectURL(pi.objectUrl));
                   setPendingImages([]);
                   setShowForm(false); setEditId(null);
                 }} className="btn btn-secondary" style={{ flex: 1 }}>キャンセル</button>
@@ -591,6 +686,61 @@ export default function DemoApp({ returnPath, onBack }: {
         </div>
       )}
 
+      {/* ゲストデータ全削除の確認 */}
+      {showClearConfirm && (
+        <div className="modal-overlay demo-modal-overlay">
+          <div role="dialog" aria-modal="true" className="modal-compact" style={{ maxWidth: 360 }}>
+            <div style={{ fontWeight: 600, fontSize: 16, marginBottom: 8 }}>ゲストデータをすべて削除しますか？</div>
+            <div style={{ color: "var(--muted)", fontSize: 13, marginBottom: 24, lineHeight: 1.7 }}>
+              このブラウザに保存されたタスク{tasks.length}件と画像{guestImageCount(tasks)}枚がすべて消えます。この操作は元に戻せません。
+            </div>
+            <div className="row" style={{ gap: 10 }}>
+              <button onClick={() => setShowClearConfirm(false)} className="btn btn-secondary" style={{ flex: 1 }}>キャンセル</button>
+              <button onClick={handleClearAll} className="btn btn-danger-solid" style={{ flex: 1 }}>すべて削除する</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ゲストモードの説明（検索から来た人向けの案内も兼ねる） */}
+      <section className="container" style={{ maxWidth: 900, paddingTop: 8, paddingBottom: 40 }}>
+        <h1 style={{ fontSize: 20, margin: "0 0 12px" }}>登録なしで使える納期管理ツール（ゲストモード）</h1>
+        <p style={{ color: "var(--fg-2)", lineHeight: 1.9, fontSize: 14, margin: "0 0 16px" }}>
+          ツクリストは、外注・依頼の納期、進捗、金額、確認用画像をまとめて管理するツールです。
+          このページのゲストモードでは、アカウント登録なしでそのままタスク管理を始められます。
+          入力したタスクと画像はこのブラウザの中だけに保存され、サーバーには送られません。
+          ページを再読み込みしたり、後日また開いたりしても、同じブラウザならデータは残ります。
+        </p>
+        <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit,minmax(260px,1fr))", fontSize: 14, lineHeight: 1.8 }}>
+          <div>
+            <h2 style={{ fontSize: 15, margin: "0 0 8px" }}>ゲストモードでできること</h2>
+            <ul style={{ margin: 0, paddingLeft: 20, color: "var(--fg-2)" }}>
+              <li>タスクの登録・編集・削除（{GUEST_MAX_TASKS}件まで）</li>
+              <li>ステータス管理、検索・絞り込み、カレンダー表示</li>
+              <li>確認用・作業中・完成画像の添付（全体{GUEST_MAX_IMAGES_TOTAL}枚まで、圧縮して保存）</li>
+              <li>絞り込み結果のCSVエクスポート</li>
+            </ul>
+          </div>
+          <div>
+            <h2 style={{ fontSize: 15, margin: "0 0 8px" }}>登録すると使えること</h2>
+            <ul style={{ margin: 0, paddingLeft: 20, color: "var(--fg-2)" }}>
+              <li>納期が近づいたときの通知（全プラン）</li>
+              <li>スマホとPCなど、端末間での同期</li>
+              <li>実績を公開できる共有ページ（有料プラン）</li>
+              <li>タスク件数の上限なし、画像は無料プランで{GUEST_MAX_IMAGES_TOTAL}枚から</li>
+            </ul>
+          </div>
+        </div>
+        <p style={{ color: "var(--muted)", lineHeight: 1.9, fontSize: 13, margin: "16px 0" }}>
+          ゲストモードのデータは、ブラウザの履歴・サイトデータを削除すると消えます。
+          別のブラウザや端末にも引き継がれません。大切なデータは、無料登録してアカウントへ引き継ぐことをおすすめします。
+          登録後にログインすると、ゲストで作ったタスクと画像を取り込むかどうか確認が表示されます。
+        </p>
+        <a href="/login?mode=signup" className="btn btn-primary" style={{ textDecoration: "none" }}>
+          無料で登録して引き継ぐ
+        </a>
+      </section>
+
       {/* フッター */}
       <footer className="app-footer">
         <div className="footer-links">
@@ -618,6 +768,7 @@ export default function DemoApp({ returnPath, onBack }: {
         hasUnreadRelease={notifications.hasUnreadRelease}
         loading={notifications.loading}
         onMarkAnnouncementRead={notifications.markAnnouncementRead}
+        onMarkAllAnnouncementsRead={notifications.markAllAnnouncementsRead}
         onMarkReleasesRead={notifications.markReleasesRead}
       />
     </div>

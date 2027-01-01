@@ -42,6 +42,7 @@ export default function PricingPage() {
   const [billingRefreshing, setBillingRefreshing] = useState(false);
   const [cancelAtPeriodEnd, setCancelAtPeriodEnd] = useState(false);
   const [currentPeriodEnd, setCurrentPeriodEnd] = useState<number | null>(null);
+  const [trialEnd, setTrialEnd] = useState<number | null>(null);
 
   // ユーザーのセッションを取得し、現在のプランとサブスクリプション状況を設定する
   useEffect(() => {
@@ -70,9 +71,10 @@ export default function PricingPage() {
               console.error("Stripe portal return sync failed:", result.error);
             } else if (!cancelled) {
               setCurrentPlan(result.plan ?? "free");
-              setHasSubscription(["active", "past_due"].includes(result.subscription_status ?? ""));
+              setHasSubscription(["active", "trialing", "past_due"].includes(result.subscription_status ?? ""));
               setCancelAtPeriodEnd(!!result.cancel_at_period_end);
               setCurrentPeriodEnd(result.current_period_end ?? null);
+              setTrialEnd(result.subscription_status === "trialing" ? (result.trial_end ?? null) : null);
             }
           } catch (error) {
             console.error("Stripe portal return sync request failed:", error);
@@ -89,7 +91,7 @@ export default function PricingPage() {
           console.error("プラン情報の取得に失敗しました", error);
         } else if (data && !cancelled) {
           setCurrentPlan(data.plan ?? "free");
-          setHasSubscription(!!data.stripe_customer_id && ["active", "past_due"].includes(data.subscription_status ?? ""));
+          setHasSubscription(!!data.stripe_customer_id && ["active", "trialing", "past_due"].includes(data.subscription_status ?? ""));
           if (data.stripe_subscription_id && !returnedFromPortal) {
             setBillingRefreshing(true);
             try {
@@ -102,9 +104,10 @@ export default function PricingPage() {
                 console.error("Stripe subscription sync failed:", result.error);
               } else if (!cancelled) {
                 setCurrentPlan(result.plan ?? "free");
-                setHasSubscription(["active", "past_due"].includes(result.subscription_status ?? ""));
+                setHasSubscription(["active", "trialing", "past_due"].includes(result.subscription_status ?? ""));
                 setCancelAtPeriodEnd(!!result.cancel_at_period_end);
                 setCurrentPeriodEnd(result.current_period_end ?? null);
+                setTrialEnd(result.subscription_status === "trialing" ? (result.trial_end ?? null) : null);
               }
             } catch (error) {
               console.error("Stripe subscription sync request failed:", error);
@@ -198,8 +201,11 @@ export default function PricingPage() {
   return (
     <div style={{ minHeight: "100vh", background: "var(--surface)" }}>
       <header className="doc-header">
-        <button onClick={() => window.location.href = "/"} className="doc-back-btn"><Icon name="arrowLeft" size={14} /> 戻る</button>
-        <span className="title">プランを選択</span>
+        <div className="doc-header-inner">
+          <a href="/" className="doc-header-logo">ツクリスト</a>
+          <button onClick={() => window.location.href = "/"} className="doc-back-btn"><Icon name="arrowLeft" size={14} /> 戻る</button>
+          <span className="title">プランを選択</span>
+        </div>
       </header>
 
       <main className="container-narrow" style={{ padding: "40px 20px 80px" }}>
@@ -222,6 +228,15 @@ export default function PricingPage() {
           </div>
           <h1 style={{ fontSize: 22, fontWeight: 600, marginBottom: 8 }}>プランを選択してください</h1>
           <p className="text-muted" style={{ fontSize: 14 }}>月額制・アップグレードや解約の予約はいつでも可能</p>
+          <p style={{ fontSize: 14, fontWeight: 600, color: "var(--accent)", marginTop: 10 }}>
+            有料プランは初回申込のみ14日間無料。終了前に解約すれば課金されません
+          </p>
+          {trialEnd && (
+            <p className="text-muted" style={{ fontSize: 13, marginTop: 8 }}>
+              無料トライアル中です（{new Date(trialEnd * 1000).toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo" })}まで）。
+              終了後は自動で月額料金の課金が始まります。継続しない場合は終了前に解約してください。
+            </p>
+          )}
         </div>
 
         <div style={{
@@ -266,6 +281,11 @@ export default function PricingPage() {
                 <div className="text-meta" style={{ marginBottom: 10, fontWeight: 600 }}>{plan.label}</div>
 
                 <div style={{ marginBottom: 20 }}>
+                  {plan.price > 0 && (
+                    <div style={{ fontSize: 12, fontWeight: 600, color: "var(--accent)", marginBottom: 6 }}>
+                      初回14日間無料
+                    </div>
+                  )}
                   {plan.price === 0 ? (
                     <span style={{ fontSize: 30, fontWeight: 600 }}>無料</span>
                   ) : (

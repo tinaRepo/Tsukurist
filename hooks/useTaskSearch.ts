@@ -118,6 +118,13 @@ export function useTaskSearch<T extends SearchableTask>(items: T[]): UseTaskSear
     list = list.filter(t => inPriceRange(t.price, priceMin, priceMax));
 
     return [...list].sort((a, b) => {
+      // 納期・依頼日が未設定のタスクは、昇順・降順どちらでも末尾に置く
+      if (sortKey === "deadline" || sortKey === "ordered_at") {
+        const ad = a[sortKey], bd = b[sortKey];
+        if (!ad && !bd) return 0;
+        if (!ad) return 1;
+        if (!bd) return -1;
+      }
       let av: any, bv: any;
       if (sortKey === "ordered_at") { av = a.ordered_at ?? ""; bv = b.ordered_at ?? ""; }
       else if (sortKey === "deadline") { av = a.deadline ?? ""; bv = b.deadline ?? ""; }

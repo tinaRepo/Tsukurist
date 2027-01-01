@@ -83,7 +83,7 @@ export default function LandingPage() {
 
           <div className="row" style={{ gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
             <a href="/login" className="btn btn-primary" style={{ textDecoration: "none" }}>無料で始める →</a>
-            <a href="/demo" className="btn btn-secondary" style={{ textDecoration: "none" }}>デモを試す</a>
+            <a href="/demo" className="btn btn-secondary" style={{ textDecoration: "none" }}>登録なしで使う</a>
           </div>
           <p style={{ fontSize: 12, color: "var(--meta)", marginTop: 20 }}>クレジットカード不要・登録1分</p>
 
@@ -150,7 +150,7 @@ export default function LandingPage() {
         <section className="section" style={{ background: "var(--surface)", color: "var(--fg)" }}>
           <div className="container-narrow" style={{ textAlign: "center", marginBottom: 48 }}>
             <h2 className="section-title">シンプルな料金プラン</h2>
-            <p className="section-subtitle">まずは無料で試してみてください</p>
+            <p className="section-subtitle">有料プランは初回申込のみ14日間無料。終了前に解約すれば課金されません</p>
           </div>
           <div className="container" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 20 }}>
             {PLANS.map((p, i) => (
@@ -165,6 +165,11 @@ export default function LandingPage() {
                   </div>
                 )}
                 <div className="text-meta" style={{ marginBottom: 10, fontWeight: 600 }}>{p.label}</div>
+                {p.period && (
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--accent)", marginBottom: 6 }}>
+                    初回14日間無料
+                  </div>
+                )}
                 <div style={{ marginBottom: 20 }}>
                   <span style={{ fontSize: 32, fontWeight: 600 }}>{p.price}</span>
                   <span style={{ fontSize: 13, color: "var(--muted)" }}>{p.period}</span>
@@ -180,7 +185,7 @@ export default function LandingPage() {
               </div>
             ))}
           </div>
-          <p style={{ textAlign: "center", fontSize: 12, color: "var(--meta)", marginTop: 24 }}>いつでもキャンセル可能・月額制</p>
+          <p style={{ textAlign: "center", fontSize: 12, color: "var(--meta)", marginTop: 24 }}>いつでもキャンセル可能・月額制（14日間無料は有料プランの初回申込のみ）</p>
         </section>
 
         {/* FAQ */}
@@ -199,7 +204,7 @@ export default function LandingPage() {
           <p style={{ color: "var(--muted)", fontSize: 14, marginBottom: 32 }}>登録1分・クレジットカード不要</p>
           <div className="row" style={{ gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
             <a href="/login" className="btn btn-primary" style={{ textDecoration: "none" }}>無料アカウントを作成 →</a>
-            <a href="/demo" className="btn btn-secondary" style={{ textDecoration: "none" }}>デモを試す</a>
+            <a href="/demo" className="btn btn-secondary" style={{ textDecoration: "none" }}>登録なしで使う</a>
           </div>
         </section>
 
@@ -211,6 +216,7 @@ export default function LandingPage() {
               { href: "/about", label: "運営者・サービスについて" },
               { href: "/guide", label: "使い方" },
               { href: "/tools", label: "無料ツール" },
+              { href: "/use-cases", label: "用途別ガイド" },
               { href: "/terms", label: "利用規約" },
               { href: "/privacy", label: "プライバシー" },
               { href: "/tokusho", label: "特定商取引法" },

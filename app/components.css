@@ -673,25 +673,77 @@
 
 /* ---------------- App shell ---------------- */
 
-/* global-nav: 真っ黒の細いバー */
+/* フッターを画面下部に寄せる（タスクが少ないときも上部に浮かない） */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.app-shell > main {
+  flex: 1 0 auto;
+  width: 100%;
+}
+.app-shell > main.task-main {
+  max-width: 900px;
+}
+.task-grid {
+  display: grid;
+  gap: 10px;
+}
+/* 広い画面ではコンテナを広げ、タスクカードを2列にする（#82） */
+@media (min-width: 1280px) {
+  .app-shell .container {
+    max-width: 1240px;
+  }
+  .app-shell > main.task-main {
+    max-width: 1240px;
+  }
+  .task-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+/* global-nav: 真っ黒の細いバー。
+   内側の幅・ロゴサイズは公開ページの SiteHeader（980px中央寄せ・16px）に揃える。
+   ページ種別で幅が違うと、遷移時にロゴの位置が横にずれて見えるため。 */
 .app-header {
   background: var(--surface-black);
-  padding: 14px 32px;
+}
+
+.app-header-inner {
+  position: relative;
+  max-width: var(--container-max);
+  margin: 0 auto;
+  padding: 8px 24px;
+  min-height: 52px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px 16px;
 }
 
 .app-header .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   color: var(--fg-on-inverse);
+}
+
+.app-header .brand-logo {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
 }
 
 .app-header .tagline {
   color: var(--muted-on-inverse);
   font-size: 11px;
-  margin-top: 3px;
+  line-height: 1.2;
 }
 
 .stat-block {
@@ -726,12 +778,12 @@
     padding: 18px 18px 14px;
   }
 
-  .app-header {
-    padding: 12px 16px;
+  .app-header-inner {
+    padding: 10px 16px;
     align-items: flex-start;
   }
 
-  .app-header>.row {
+  .app-header-inner>.row {
     width: 100%;
     min-width: 0;
     justify-content: space-between;
@@ -751,7 +803,7 @@
     margin-left: auto;
   }
 
-  .app-header>.row>.row {
+  .app-header-inner>.row>.row {
     gap: 8px !important;
   }
 
@@ -801,6 +853,23 @@
   .share-page-gallery {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.guest-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  background: var(--fg);
+  color: var(--bg);
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
+  font-size: 13px;
+  text-align: left;
+}
+
+.guest-banner-text {
+  flex: 1 1 240px;
+  line-height: 1.5;
 }
 
 .user-menu {
@@ -864,19 +933,67 @@
     background: rgba(0, 0, 0, 0.4);
   }
 
-  /* ユーザーボタンの下に表示し、内容に合わせた幅で内側だけをスクロールさせる */
+  /* ボタン右端基準だと、ヘッダー折り返しでボタンが左に来たとき
+     メニューが画面左へはみ出して切れる。ラッパーの配置基準を外し、
+     ヘッダー内側基準で左右16pxマージンに収める。 */
+  .user-menu-wrap {
+    position: static !important;
+  }
+
   .user-menu {
     position: absolute;
-    left: auto;
-    right: 0;
+    left: 16px;
+    right: 16px;
     top: calc(100% + 8px);
     bottom: auto;
-    width: max-content;
-    max-width: min(320px, calc(100vw - 32px));
+    width: auto;
+    max-width: none;
     max-height: calc(100vh - 96px);
     max-height: calc(100dvh - 96px);
     transform: none;
     border-radius: var(--radius-lg);
+  }
+
+  /* SPヘッダーの縦幅圧縮（統計・アイコン・ボタン） */
+  .app-header-inner {
+    gap: 6px 12px;
+  }
+
+  .app-header .stat-value {
+    font-size: 15px;
+  }
+
+  .app-header .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .app-header-inner .btn-sm {
+    min-height: 32px;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+
+  .guest-banner {
+    font-size: 12.5px;
+    gap: 6px 12px;
+    /* iOS Safariは上端に固定要素がないと、ステータスバー領域の
+       半透明グラデーションをページ最上部に重ねる。ブラウザ表示では
+       safe-area-inset-top が0で効かないため、固定値分も足して
+       1行目をグラデーション帯の下へ下げる（#169） */
+    padding-top: calc(38px + env(safe-area-inset-top, 0px));
+  }
+
+  /* ログイン後アプリ画面も同様に、ロゴ行をグラデーション帯の下へ。
+     ゲストモードはバナーが最上部のため、アプリシェル直下のみ対象 */
+  .app-shell > .app-header .app-header-inner {
+    padding-top: calc(38px + env(safe-area-inset-top, 0px));
+  }
+
+  .guest-banner-actions .btn-sm {
+    min-height: 30px;
+    padding: 5px 10px;
+    font-size: 12.5px;
   }
 
   .user-menu-item {
@@ -1126,10 +1243,44 @@
   gap: 12px;
 }
 
+/* 料金ページ用: 内側の幅・ロゴは公開ページ／アプリ画面ヘッダーに揃える */
+.doc-header-inner {
+  width: 100%;
+  max-width: var(--container-max);
+  margin: 0 auto;
+  padding: 0 24px;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.doc-header-logo {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  color: var(--fg-on-inverse);
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
 .doc-header .title {
   color: var(--fg-on-inverse);
   font-size: 17px;
   font-weight: 600;
+}
+
+/* 内側ラッパーがある場合は高さ・余白をラッパー側で持つ（管理画面等の従来表示は不変） */
+.doc-header:has(.doc-header-inner) {
+  padding: 0;
+}
+
+@media (max-width: 600px) {
+  .doc-header-inner {
+    padding: 0 16px;
+  }
 }
 
 .doc-back-btn {

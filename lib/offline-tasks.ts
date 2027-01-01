@@ -210,6 +210,44 @@ export async function clearOfflineUserData(userId: string): Promise<void> {
   }
 }
 
+// 同期待ちの変更だけを破棄する（Snapshotは残す。呼び出し側で再読み込みして表示をサーバー状態に戻す）
+export async function clearOfflineChanges(userId: string): Promise<void> {
+  const database = await openDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(CHANGES_STORE, "readwrite");
+      const changes = transaction.objectStore(CHANGES_STORE);
+      const request = changes.getAll();
+      request.onsuccess = () => {
+        (request.result as StoredChange[])
+          .filter(change => change.userId === userId)
+          .forEach(change => changes.delete(change.key));
+      };
+      request.onerror = () => transaction.abort();
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("同期待ちの変更を破棄できませんでした"));
+      transaction.onabort = () => reject(transaction.error ?? new Error("同期待ちの変更の破棄を中止しました"));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+// 再試行しても成功しない恒久的エラーか（対象タスク/タグが削除済み、制約違反、形式不正など）。
+// ネットワーク系や一時的なサーバーエラーは false（同期待ちに残して次回再試行する）。
+export function isPermanentSyncError(error: unknown): boolean {
+  if (isNetworkUnavailable(error)) return false;
+  const code = typeof error === "object" && error !== null && "code" in error
+    ? String((error as { code: unknown }).code) : "";
+  // 23503: FK違反 / 23502: NOT NULL違反 / 23514: CHECK違反 / 22P02: 型変換エラー /
+  // 42501: RLS拒否 / PGRST116: 対象行なし（.single()）
+  if (["23503", "23502", "23514", "22P02", "42501", "PGRST116"].includes(code)) return true;
+  const message = error instanceof Error ? error.message
+    : typeof error === "object" && error !== null && "message" in error
+      ? String((error as { message: unknown }).message) : "";
+  return /violates foreign key|violates check constraint|null value in column|invalid input syntax|row-level security|JSON object requested, multiple \(or no\) rows returned/i.test(message);
+}
+
 export function isNetworkUnavailable(error?: unknown): boolean {
   if (typeof navigator !== "undefined" && !navigator.onLine) return true;
   if (error instanceof TypeError) return true;
