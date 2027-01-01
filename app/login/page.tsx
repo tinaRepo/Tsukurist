@@ -67,7 +67,11 @@ export default function LoginPage() {
   // ログイン後の遷移はフルリロード（window.location）ではなくクライアント遷移にする。
   // HTML・JSの再取得と再パースがなくなり「処理中…」の表示時間が短くなる（#175続き）。
   // 認証CookieはSupabaseクライアントが設定済みのため、サーバー側の判定にも乗る。
-  const goHome = useCallback(() => { router.replace("/"); router.refresh(); }, [router]);
+  // 以前は未ログイン時のLPがルーターキャッシュに残る対策で router.refresh() も
+  // 併用していたが、RSCを二重取得して遷移が遅くなっていた。next.config.js の
+  // staleTimes.dynamic=0 で動的ルートはキャッシュ再利用されなくなったため、
+  // replace の1回取得だけでログイン後の画面が返る（#181）。
+  const goHome = useCallback(() => { router.replace("/"); }, [router]);
   const [mode, setMode] = useState<Mode>("login");
 
   const [email, setEmail] = useState("");
@@ -120,6 +124,23 @@ export default function LoginPage() {
     });
   }, [goHome]);
 
+  // ログイン後のアプリ本体（TaskApp）のJSチャンクをアイドル時に先読みする。
+  // ログイン成功後に初めてダウンロード・パースすると「処理中…」が長くなるため、
+  // アカウント選択や入力をしている間に済ませておく（#181）。
+  useEffect(() => {
+    const preload = () => { void import(/* webpackPrefetch: true */ "@/components/TaskApp"); };
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (idleWindow.requestIdleCallback && idleWindow.cancelIdleCallback) {
+      const id = idleWindow.requestIdleCallback(preload, { timeout: 3000 });
+      return () => idleWindow.cancelIdleCallback?.(id);
+    }
+    const id = window.setTimeout(preload, 1000);
+    return () => window.clearTimeout(id);
+  }, []);
+
   // ログイン画面にアクセスした際に、前回のログインプロバイダを取得して表示する
   useEffect(() => {
     let cancelled = false;
@@ -154,10 +175,9 @@ export default function LoginPage() {
         return;
       }
       if (mode === "login") {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session?.access_token) saveLastLoginProvider(session.access_token, "email");
+        if (data.session?.access_token) saveLastLoginProvider(data.session.access_token, "email");
         goHome();
       } else if (mode === "signup") {
         const trimmedName = displayName.trim();
