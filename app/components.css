@@ -860,8 +860,10 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 16px;
-  background: var(--fg);
-  color: var(--bg);
+  /* 直下のアプリヘッダー（黒）と二重黒にならないよう明るい帯にする（#174） */
+  background: var(--accent-soft);
+  color: var(--fg);
+  border-bottom: 1px solid var(--border-soft);
   padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
   font-size: 13px;
   text-align: left;
