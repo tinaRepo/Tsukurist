@@ -705,11 +705,15 @@
   }
 }
 
-/* global-nav: 真っ黒の細いバー。
-   内側の幅・ロゴサイズは公開ページの SiteHeader（980px中央寄せ・16px）に揃える。
-   ページ種別で幅が違うと、遷移時にロゴの位置が横にずれて見えるため。 */
+/* アプリヘッダー: 公開ページの SiteHeader と同じ白基調（#184）。
+   黒ヘッダーはiOS Safariのぼかし帯と上部余白の両立が難しく、
+   ページ種別で色が違うと遷移時にも違和感があったため統一した。
+   ダークモードでは --bg / --fg が入れ替わり、そのままダーク配色になる。
+   内側の幅・ロゴサイズは SiteHeader（980px中央寄せ・16px）に揃える。 */
 .app-header {
-  background: var(--surface-black);
+  background: var(--bg);
+  color: var(--fg);
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .app-header-inner {
@@ -730,7 +734,7 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  color: var(--fg-on-inverse);
+  color: var(--fg);
 }
 
 .app-header .brand-logo {
@@ -741,7 +745,7 @@
 }
 
 .app-header .tagline {
-  color: var(--muted-on-inverse);
+  color: var(--muted);
   font-size: 11px;
   line-height: 1.2;
 }
@@ -751,15 +755,26 @@
 }
 
 .stat-value {
-  color: var(--fg-on-inverse);
+  color: var(--fg);
   font-size: 19px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .stat-label {
-  color: var(--muted-on-inverse);
+  color: var(--muted);
   font-size: 10px;
+}
+
+/* 白基調ヘッダー内のアイコンボタン（既定の .icon-btn は濃色面向け） */
+.app-header .icon-btn {
+  background: var(--surface);
+  border-color: var(--border-soft);
+  color: var(--fg-2);
+}
+
+.app-header .icon-btn:hover:not(:disabled) {
+  background: var(--surface-2);
 }
 
 @media (max-width: 600px) {
@@ -860,7 +875,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 16px;
-  /* 直下のアプリヘッダー（黒）と二重黒にならないよう明るい帯にする（#174） */
+  /* 白基調ヘッダーと区別できるよう淡い水色の帯にする（#174・#184） */
   background: var(--accent-soft);
   color: var(--fg);
   border-bottom: 1px solid var(--border-soft);
@@ -985,7 +1000,7 @@
        1行目をグラデーション帯の下へ下げる（#169）。
        38pxだと明るい帯が大きすぎて不自然なため、公開ページの
        ロゴ位置（上端から約14px）と同程度の16pxに詰めた（#181）。
-       theme-colorが明色のため、ぼかしがかかっても黒くはならない */
+       ヘッダー・バナーとも明色（#184）のため、ぼかしがかかっても目立たない */
     padding-top: calc(16px + env(safe-area-inset-top, 0px));
   }
 
@@ -993,17 +1008,6 @@
      ゲストモードはバナーが最上部のため、アプリシェル直下のみ対象 */
   .app-shell > .app-header .app-header-inner {
     padding-top: calc(16px + env(safe-area-inset-top, 0px));
-  }
-
-  /* 上余白の帯は明るい色にして、iOSのぼかしグラデーションに黒が
-     かからないようにする（#178）。ロゴ行は帯の下の黒地に残る */
-  .app-shell > .app-header {
-    background: linear-gradient(
-      to bottom,
-      var(--bg) 0,
-      var(--bg) calc(16px + env(safe-area-inset-top, 0px)),
-      var(--surface-black) calc(16px + env(safe-area-inset-top, 0px))
-    );
   }
 
   .guest-banner-actions .btn-sm {
