@@ -1,4 +1,10 @@
+import type { Viewport } from "next";
 import { createPublicPageMetadata } from "@/lib/seo";
+
+// ゲストバナー・ヘッダーは黒基調のためステータスバーも黒に合わせる（#169）
+export const viewport: Viewport = {
+    themeColor: "#000000",
+};
 
 export const metadata = createPublicPageMetadata(
     "登録なしで使える納期管理ツール（ゲストモード）",
