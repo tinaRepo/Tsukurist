@@ -9,7 +9,9 @@ export default function PublicShell({ current, crumbs, children }: {
 }) {
   return (
     <div style={{ minHeight: "100vh", background: "var(--surface)" }}>
-      <SiteHeader current={current} dark />
+      {/* LP（ホーム）と同じ白基調ヘッダーに統一する。黒ヘッダーは
+          アプリ画面のデザインの核としてそちらだけに残す（#174） */}
+      <SiteHeader current={current} />
       <Breadcrumb items={crumbs} />
       <main className="public-main">{children}</main>
     </div>

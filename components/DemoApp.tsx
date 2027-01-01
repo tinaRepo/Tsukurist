@@ -305,10 +305,10 @@ export default function DemoApp({ returnPath, onBack }: {
           <strong>ゲストモード</strong> — 登録なしで使えます。データはこのブラウザに保存されます。
         </span>
         <span className="row guest-banner-actions" style={{ gap: 8, flexWrap: "wrap" }}>
-          <a href="/login?mode=signup" className="btn btn-inverse-outline btn-sm" style={{ textDecoration: "none" }}>
+          <a href="/login?mode=signup" className="btn btn-secondary btn-sm" style={{ textDecoration: "none" }}>
             無料で登録する
           </a>
-          <button onClick={onBack} disabled={!returnPath} className="btn btn-inverse-outline btn-sm">
+          <button onClick={onBack} disabled={!returnPath} className="btn btn-secondary btn-sm">
             {returnPath === "/pricing" ? "課金ページに戻る" : "ログインする"}
           </button>
         </span>
