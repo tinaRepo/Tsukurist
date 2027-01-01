@@ -992,6 +992,17 @@
     padding-top: calc(38px + env(safe-area-inset-top, 0px));
   }
 
+  /* 上余白の帯は明るい色にして、iOSのぼかしグラデーションに黒が
+     かからないようにする（#178）。ロゴ行は帯の下の黒地に残る */
+  .app-shell > .app-header {
+    background: linear-gradient(
+      to bottom,
+      var(--bg) 0,
+      var(--bg) calc(38px + env(safe-area-inset-top, 0px)),
+      var(--surface-black) calc(38px + env(safe-area-inset-top, 0px))
+    );
+  }
+
   .guest-banner-actions .btn-sm {
     min-height: 30px;
     padding: 5px 10px;
