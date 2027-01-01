@@ -14,6 +14,13 @@ const securityHeaders = [
 ];
 
 const nextConfig = {
+  experimental: {
+    // 動的ルート（ログイン後トップ等）はクライアントのルーターキャッシュを
+    // 再利用しない。未ログイン時のLP表示がログイン後遷移で一瞬残るのを防ぎ、
+    // ログイン後の router.refresh() 併用（RSC二重取得）も不要にする（#181）。
+    // 静的ページ（公開ページ等）のキャッシュには影響しない。
+    staleTimes: { dynamic: 0 },
+  },
   images: {
     remotePatterns: [
       {
