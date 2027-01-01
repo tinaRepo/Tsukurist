@@ -977,6 +977,17 @@
   .guest-banner {
     font-size: 12.5px;
     gap: 6px 12px;
+    /* iOS Safariは上端に固定要素がないと、ステータスバー領域の
+       半透明グラデーションをページ最上部に重ねる。ブラウザ表示では
+       safe-area-inset-top が0で効かないため、固定値分も足して
+       1行目をグラデーション帯の下へ下げる（#169） */
+    padding-top: calc(38px + env(safe-area-inset-top, 0px));
+  }
+
+  /* ログイン後アプリ画面も同様に、ロゴ行をグラデーション帯の下へ。
+     ゲストモードはバナーが最上部のため、アプリシェル直下のみ対象 */
+  .app-shell > .app-header .app-header-inner {
+    padding-top: calc(38px + env(safe-area-inset-top, 0px));
   }
 
   .guest-banner-actions .btn-sm {

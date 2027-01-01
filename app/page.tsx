@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import TaskApp from "@/components/TaskApp";
 import LandingPage from "@/components/LandingPage";
 import { createPublicPageMetadata, noIndexMetadata } from "@/lib/seo";
@@ -12,6 +12,12 @@ function hasAuthCookie(): boolean {
   return cookies().getAll().some(c =>
     /^sb-.+-auth-token/.test(c.name) && !c.name.endsWith("code-verifier")
   );
+}
+
+// ログイン後は黒ヘッダーのアプリ画面のためステータスバーも黒に合わせる。
+// 未ログイン（LP）は従来どおりブラウザの自動判定に任せる（#169）。
+export function generateViewport(): Viewport {
+  return hasAuthCookie() ? { themeColor: "#000000" } : {};
 }
 
 export function generateMetadata(): Metadata {
