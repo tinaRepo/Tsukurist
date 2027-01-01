@@ -304,7 +304,7 @@ export default function LoginPage() {
     <div style={{
       minHeight: "100vh", background: "var(--surface-sky)",
       display: "flex", alignItems: "center", justifyContent: "center",
-      padding: "calc(24px + env(safe-area-inset-top, 0px)) 16px 16px",
+      padding: "calc(32px + env(safe-area-inset-top, 0px)) 16px 16px",
     }}>
       <div style={{
         background: "var(--bg)", borderRadius: "var(--radius-xl)", padding: "44px 36px",
