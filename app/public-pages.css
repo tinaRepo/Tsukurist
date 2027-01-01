@@ -95,12 +95,12 @@
   flex-shrink: 0;
 }
 
-/* SPではiOS Safariのぼかし帯を避けるため最上行を+8px下げる（#186）。
+/* SPではiOS Safariのぼかし帯を避けるため最上行を下げる（#186で+8px、#188でさらに+8px）。
    stickyヘッダーのためスクロール中もこの余白が残るが、
    全画面でロゴ位置を揃えることを優先する */
 @media (max-width: 640px) {
   .site-header {
-    padding-top: calc(8px + env(safe-area-inset-top, 0px));
+    padding-top: calc(16px + env(safe-area-inset-top, 0px));
   }
 }
 

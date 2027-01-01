@@ -1003,14 +1003,15 @@
        1行目をグラデーション帯の下へ下げる（#169）。
        38pxだと明るい帯が大きすぎて不自然なため16pxに詰めたが（#181）、
        白ヘッダー化（#184）後もロゴ行にぼかしがかかるため、
-       全画面で+8px下げて24pxにした（#186） */
-    padding-top: calc(24px + env(safe-area-inset-top, 0px));
+       全画面で+8px下げて24pxにしたが（#186）、実機でまだぼかしに
+       かかるため、さらに+8px下げて32pxにした（#188） */
+    padding-top: calc(32px + env(safe-area-inset-top, 0px));
   }
 
   /* ログイン後アプリ画面も同様に、ロゴ行をグラデーション帯の下へ。
      ゲストモードはバナーが最上部のため、アプリシェル直下のみ対象 */
   .app-shell > .app-header .app-header-inner {
-    padding-top: calc(24px + env(safe-area-inset-top, 0px));
+    padding-top: calc(32px + env(safe-area-inset-top, 0px));
   }
 
   .guest-banner-actions .btn-sm {
@@ -1305,14 +1306,14 @@
     padding: 0 16px;
   }
 
-  /* iOS Safariのぼかし帯を避けるため最上行を+8px下げる（#186）。
-     内側ラッパーありは高さ52px中央寄せのため上余白8px分だけ足す */
+  /* iOS Safariのぼかし帯を避けるため最上行を下げる（#186で+8px、#188でさらに+8px）。
+     内側ラッパーありは高さ52px中央寄せのため上余白16px分だけ足す */
   .doc-header {
-    padding-top: calc(22px + env(safe-area-inset-top, 0px));
+    padding-top: calc(30px + env(safe-area-inset-top, 0px));
   }
 
   .doc-header:has(.doc-header-inner) {
-    padding-top: calc(8px + env(safe-area-inset-top, 0px));
+    padding-top: calc(16px + env(safe-area-inset-top, 0px));
   }
 }
 
