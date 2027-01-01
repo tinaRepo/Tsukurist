@@ -300,15 +300,11 @@ export default function DemoApp({ returnPath, onBack }: {
     <div style={{ minHeight: "100vh" }} onClick={() => setShowUserMenu(false)}>
 
       {/* ゲストモードの案内バナー */}
-      <div className="row" style={{
-        background: "var(--fg)", color: "var(--bg)",
-        justifyContent: "center", padding: "10px 16px", fontSize: 13, gap: 16, flexWrap: "wrap", textAlign: "center"
-      }}>
-        <span>
-          <strong>ゲストモード</strong> — 登録なしで使えます。データはこのブラウザに保存され、再訪しても残ります。
-          納期通知・端末間同期・共有ページは登録後に使えます。
+      <div className="guest-banner">
+        <span className="guest-banner-text">
+          <strong>ゲストモード</strong> — 登録なしで使えます。データはこのブラウザに保存されます。
         </span>
-        <span className="row" style={{ gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+        <span className="row guest-banner-actions" style={{ gap: 8, flexWrap: "wrap" }}>
           <a href="/login?mode=signup" className="btn btn-inverse-outline btn-sm" style={{ textDecoration: "none" }}>
             無料で登録する
           </a>
@@ -357,7 +353,7 @@ export default function DemoApp({ returnPath, onBack }: {
           <button onClick={openNew} className="btn btn-primary btn-sm">
             <Icon name="plus" size={15} /> タスクを追加
           </button>
-          <div style={{ position: "relative" }} onClick={e => e.stopPropagation()}>
+          <div className="user-menu-wrap" style={{ position: "relative" }} onClick={e => e.stopPropagation()}>
             <button onClick={() => setShowUserMenu(v => !v)}
               className="row" style={{
                 gap: 8, background: "rgba(255,255,255,0.06)",

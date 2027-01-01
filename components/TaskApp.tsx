@@ -1353,7 +1353,7 @@ export default function TaskApp() {
           </button>
 
           {/* ユーザーメニュー */}
-          <div style={{ position: "relative" }} onClick={e => e.stopPropagation()}>
+          <div className="user-menu-wrap" style={{ position: "relative" }} onClick={e => e.stopPropagation()}>
             <button onClick={() => setShowUserMenu(v => !v)}
               className="row" style={{
                 gap: 8, background: "rgba(255,255,255,0.06)",
