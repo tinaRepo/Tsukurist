@@ -1358,6 +1358,7 @@ export default function TaskApp() {
               className="row" style={{
                 gap: 8, background: "var(--surface)",
                 border: "1px solid var(--border)", borderRadius: 999, padding: "6px 12px 6px 6px",
+                boxShadow: "0 1px 2px rgba(0, 0, 0, 0.06)",
                 color: "var(--fg)", fontSize: 13, fontWeight: 600
               }}>
               <span style={{ position: "relative", display: "inline-flex" }}>

@@ -766,11 +766,14 @@
   font-size: 10px;
 }
 
-/* 白基調ヘッダー内のアイコンボタン（既定の .icon-btn は濃色面向け） */
+/* 白基調ヘッダー内のアイコンボタン（既定の .icon-btn は濃色面向け）。
+   白地では薄く見えるため、枠線を一段濃くして薄い影を付け、
+   ボタンとして認識できる輪郭にする（#186） */
 .app-header .icon-btn {
   background: var(--surface);
-  border-color: var(--border-soft);
-  color: var(--fg-2);
+  border-color: var(--border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  color: var(--fg);
 }
 
 .app-header .icon-btn:hover:not(:disabled) {
@@ -998,16 +1001,16 @@
        半透明グラデーションをページ最上部に重ねる。ブラウザ表示では
        safe-area-inset-top が0で効かないため、固定値分も足して
        1行目をグラデーション帯の下へ下げる（#169）。
-       38pxだと明るい帯が大きすぎて不自然なため、公開ページの
-       ロゴ位置（上端から約14px）と同程度の16pxに詰めた（#181）。
-       ヘッダー・バナーとも明色（#184）のため、ぼかしがかかっても目立たない */
-    padding-top: calc(16px + env(safe-area-inset-top, 0px));
+       38pxだと明るい帯が大きすぎて不自然なため16pxに詰めたが（#181）、
+       白ヘッダー化（#184）後もロゴ行にぼかしがかかるため、
+       全画面で+8px下げて24pxにした（#186） */
+    padding-top: calc(24px + env(safe-area-inset-top, 0px));
   }
 
   /* ログイン後アプリ画面も同様に、ロゴ行をグラデーション帯の下へ。
      ゲストモードはバナーが最上部のため、アプリシェル直下のみ対象 */
   .app-shell > .app-header .app-header-inner {
-    padding-top: calc(16px + env(safe-area-inset-top, 0px));
+    padding-top: calc(24px + env(safe-area-inset-top, 0px));
   }
 
   .guest-banner-actions .btn-sm {
@@ -1300,6 +1303,16 @@
 @media (max-width: 600px) {
   .doc-header-inner {
     padding: 0 16px;
+  }
+
+  /* iOS Safariのぼかし帯を避けるため最上行を+8px下げる（#186）。
+     内側ラッパーありは高さ52px中央寄せのため上余白8px分だけ足す */
+  .doc-header {
+    padding-top: calc(22px + env(safe-area-inset-top, 0px));
+  }
+
+  .doc-header:has(.doc-header-inner) {
+    padding-top: calc(8px + env(safe-area-inset-top, 0px));
   }
 }
 
