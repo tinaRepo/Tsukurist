@@ -25,6 +25,36 @@ declare global {
   }
 }
 
+// GISスクリプトは一度だけ読み込み、モード切替（ログイン⇔新規登録）で
+// 再ダウンロード・再描画待ちにならないようPromiseを共有する（#175）
+let gisScriptPromise: Promise<void> | null = null;
+function loadGisScript(): Promise<void> {
+  if (window.google) return Promise.resolve();
+  gisScriptPromise ??= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => { gisScriptPromise = null; reject(new Error("GIS script load failed")); };
+    document.head.appendChild(script);
+  });
+  return gisScriptPromise;
+}
+
+// 前回ログインプロバイダの保存は画面遷移を待たせない。
+// keepalive付きで投げっぱなしにし、遷移後もリクエストを完了させる（#175）
+function saveLastLoginProvider(accessToken: string, provider: "google" | "email") {
+  fetch("/api/auth/last-login-provider", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ provider }),
+    keepalive: true,
+  }).catch(error => console.error("failed to save last login provider:", error));
+}
+
 async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
@@ -121,23 +151,7 @@ export default function LoginPage() {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
         const { data: { session } } = await supabase.auth.getSession();
-        if (session?.access_token) {
-          try {
-            const response = await fetch("/api/auth/last-login-provider", {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${session.access_token}`,
-              },
-              body: JSON.stringify({ provider: "email" }),
-            });
-            if (!response.ok) {
-              console.error("failed to save email login provider:", response.status, await response.text());
-            }
-          } catch (error) {
-            console.error("failed to save email login provider:", error);
-          }
-        }
+        if (session?.access_token) saveLastLoginProvider(session.access_token, "email");
         window.location.href = "/";
       } else if (mode === "signup") {
         const trimmedName = displayName.trim();
@@ -190,20 +204,7 @@ export default function LoginPage() {
         nonce,
       });
       if (error) throw error;
-      if (data.session?.access_token) {
-        try {
-          await fetch("/api/auth/last-login-provider", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${data.session.access_token}`,
-            },
-            body: JSON.stringify({ provider: "google" }),
-          });
-        } catch (error) {
-          console.error("failed to save google login provider:", error);
-        }
-      }
+      if (data.session?.access_token) saveLastLoginProvider(data.session.access_token, "google");
       window.location.href = "/";
     } catch (e: any) {
       console.error("google id token sign-in failed", e);
@@ -217,31 +218,31 @@ export default function LoginPage() {
     if (!GOOGLE_CLIENT_ID || mode === "reset") return;
     let cancelled = false;
     const nonce = crypto.randomUUID();
-    const script = document.createElement("script");
-    script.src = "https://accounts.google.com/gsi/client";
-    script.async = true;
-    script.onload = async () => {
-      if (cancelled || !window.google || !googleButtonRef.current) return;
-      window.google.accounts.id.initialize({
-        client_id: GOOGLE_CLIENT_ID,
-        nonce: await sha256Hex(nonce),
-        callback: (response: { credential?: string }) => handleGoogleCredential(response, nonce),
-      });
-      googleButtonRef.current.innerHTML = "";
-      window.google.accounts.id.renderButton(googleButtonRef.current, {
-        type: "standard",
-        theme: "outline",
-        size: "large",
-        text: "continue_with",
-        shape: "rectangular",
-        logo_alignment: "left",
-        width: 328,
-        locale: "ja",
-      });
-    };
-    script.onerror = () => { if (!cancelled) setGisFailed(true); };
-    document.head.appendChild(script);
-    return () => { cancelled = true; script.remove(); };
+    (async () => {
+      try {
+        const [, hashedNonce] = await Promise.all([loadGisScript(), sha256Hex(nonce)]);
+        if (cancelled || !window.google || !googleButtonRef.current) return;
+        window.google.accounts.id.initialize({
+          client_id: GOOGLE_CLIENT_ID,
+          nonce: hashedNonce,
+          callback: (response: { credential?: string }) => handleGoogleCredential(response, nonce),
+        });
+        googleButtonRef.current.innerHTML = "";
+        window.google.accounts.id.renderButton(googleButtonRef.current, {
+          type: "standard",
+          theme: "outline",
+          size: "large",
+          text: "continue_with",
+          shape: "rectangular",
+          logo_alignment: "left",
+          width: 328,
+          locale: "ja",
+        });
+      } catch {
+        if (!cancelled) setGisFailed(true);
+      }
+    })();
+    return () => { cancelled = true; };
   }, [mode, handleGoogleCredential]);
 
   async function handleOAuth(provider: "google" | "twitter") {

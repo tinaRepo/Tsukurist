@@ -1,9 +1,13 @@
 import type { Viewport } from "next";
 import { createPublicPageMetadata } from "@/lib/seo";
 
-// ゲストバナー・ヘッダーは黒基調のためステータスバーも黒に合わせる（#169）
+// 最上部は明るいゲストバナー（--accent-soft）のため、ステータスバーも
+// その色に合わせる（#174。黒にするとSafari上部まで真っ黒に見える）
 export const viewport: Viewport = {
-    themeColor: "#000000",
+    themeColor: [
+        { media: "(prefers-color-scheme: light)", color: "#e8f1fb" },
+        { media: "(prefers-color-scheme: dark)", color: "#1c2735" },
+    ],
 };
 
 export const metadata = createPublicPageMetadata(
