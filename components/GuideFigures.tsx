@@ -81,7 +81,7 @@ export function Flow({ steps }: { steps: string[] }) {
 export function FigHeader() {
   return (
     <Figure caption="ログイン後のヘッダー。番号の位置を覚えておくと、迷いません。">
-      <div className="app-header" style={{ borderRadius: "var(--radius-md)" }}>
+      <div className="app-header" style={{ borderRadius: "var(--radius-md)", border: "1px solid var(--border-soft)", overflow: "hidden" }}>
         <div className="app-header-inner" style={{ padding: "12px 14px", minHeight: 0 }}>
         <div className="brand">
           <span className="brand-logo">ツクリスト</span>
@@ -95,9 +95,9 @@ export function FigHeader() {
                 <div className="stat-value">{v}</div><div className="stat-label">{l}</div>
               </div>
             ))}
-            <div style={{ background: "rgba(255,255,255,0.06)", borderRadius: "var(--radius-md)", padding: "6px 10px", minWidth: 110 }}>
-              <div style={{ fontSize: 10, color: "var(--muted-on-inverse)", marginBottom: 3 }}>画像 3 / 10枚</div>
-              <div style={{ height: 4, background: "rgba(255,255,255,0.14)", borderRadius: 99 }}>
+            <div style={{ background: "var(--surface)", borderRadius: "var(--radius-md)", padding: "6px 10px", minWidth: 110 }}>
+              <div style={{ fontSize: 10, color: "var(--muted)", marginBottom: 3 }}>画像 3 / 10枚</div>
+              <div style={{ height: 4, background: "var(--surface-2)", borderRadius: 99 }}>
                 <div style={{ height: "100%", width: "30%", background: "var(--accent)", borderRadius: 99 }} />
               </div>
             </div>
@@ -117,8 +117,8 @@ export function FigHeader() {
           </div>
           <div className="row" style={{ gap: 6 }}>
             <Mk n={4} />
-            <span className="row" style={{ gap: 8, background: "rgba(255,255,255,0.06)", border: "1px solid var(--border-on-inverse)", borderRadius: 999, padding: "6px 12px 6px 6px", color: "var(--fg-on-inverse)", fontSize: 13, fontWeight: 600 }}>
-              <span style={{ width: 26, height: 26, borderRadius: "50%", background: "var(--accent-fill)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12 }}>Y</span>
+            <span className="row" style={{ gap: 8, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 999, padding: "6px 12px 6px 6px", color: "var(--fg)", fontSize: 13, fontWeight: 600 }}>
+              <span style={{ width: 26, height: 26, borderRadius: "50%", background: "var(--accent-fill)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12 }}>Y</span>
               山田太郎 <Icon name="chevronDown" size={13} />
             </span>
           </div>
