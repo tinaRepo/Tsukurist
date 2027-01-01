@@ -713,6 +713,7 @@
 }
 
 .app-header-inner {
+  position: relative;
   max-width: var(--container-max);
   margin: 0 auto;
   padding: 8px 24px;
@@ -854,6 +855,23 @@
   }
 }
 
+.guest-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  background: var(--fg);
+  color: var(--bg);
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
+  font-size: 13px;
+  text-align: left;
+}
+
+.guest-banner-text {
+  flex: 1 1 240px;
+  line-height: 1.5;
+}
+
 .user-menu {
   position: absolute;
   right: 0;
@@ -915,19 +933,56 @@
     background: rgba(0, 0, 0, 0.4);
   }
 
-  /* ユーザーボタンの下に表示し、内容に合わせた幅で内側だけをスクロールさせる */
+  /* ボタン右端基準だと、ヘッダー折り返しでボタンが左に来たとき
+     メニューが画面左へはみ出して切れる。ラッパーの配置基準を外し、
+     ヘッダー内側基準で左右16pxマージンに収める。 */
+  .user-menu-wrap {
+    position: static !important;
+  }
+
   .user-menu {
     position: absolute;
-    left: auto;
-    right: 0;
+    left: 16px;
+    right: 16px;
     top: calc(100% + 8px);
     bottom: auto;
-    width: max-content;
-    max-width: min(320px, calc(100vw - 32px));
+    width: auto;
+    max-width: none;
     max-height: calc(100vh - 96px);
     max-height: calc(100dvh - 96px);
     transform: none;
     border-radius: var(--radius-lg);
+  }
+
+  /* SPヘッダーの縦幅圧縮（統計・アイコン・ボタン） */
+  .app-header-inner {
+    gap: 6px 12px;
+  }
+
+  .app-header .stat-value {
+    font-size: 15px;
+  }
+
+  .app-header .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .app-header-inner .btn-sm {
+    min-height: 32px;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+
+  .guest-banner {
+    font-size: 12.5px;
+    gap: 6px 12px;
+  }
+
+  .guest-banner-actions .btn-sm {
+    min-height: 30px;
+    padding: 5px 10px;
+    font-size: 12.5px;
   }
 
   .user-menu-item {
