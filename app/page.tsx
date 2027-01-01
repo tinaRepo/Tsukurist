@@ -14,10 +14,18 @@ function hasAuthCookie(): boolean {
   );
 }
 
-// ログイン後は黒ヘッダーのアプリ画面のためステータスバーも黒に合わせる。
+// ログイン後はヘッダー上部に明るい余白帯を置くため（#178）、
+// ステータスバーも明るい色に合わせ、ぼかし帯に黒がかからないようにする。
 // 未ログイン（LP）は従来どおりブラウザの自動判定に任せる（#169）。
 export function generateViewport(): Viewport {
-  return hasAuthCookie() ? { themeColor: "#000000" } : {};
+  return hasAuthCookie()
+    ? {
+        themeColor: [
+          { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+          { media: "(prefers-color-scheme: dark)", color: "#1d1d1f" },
+        ],
+      }
+    : {};
 }
 
 export function generateMetadata(): Metadata {

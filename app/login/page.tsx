@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { supabase, isValidEmailFormat, DISPLAY_NAME_MAX_LENGTH, PASSWORD_MIN_LENGTH, toJapaneseAuthError } from "@/lib/supabase";
 import ContactModal from "@/components/ContactModal";
 import { GoogleLogo, Icon } from "@/components/TaskShared";
@@ -62,6 +63,11 @@ async function sha256Hex(text: string): Promise<string> {
 
 // ログインページ
 export default function LoginPage() {
+  const router = useRouter();
+  // ログイン後の遷移はフルリロード（window.location）ではなくクライアント遷移にする。
+  // HTML・JSの再取得と再パースがなくなり「処理中…」の表示時間が短くなる（#175続き）。
+  // 認証CookieはSupabaseクライアントが設定済みのため、サーバー側の判定にも乗る。
+  const goHome = useCallback(() => { router.replace("/"); router.refresh(); }, [router]);
   const [mode, setMode] = useState<Mode>("login");
 
   const [email, setEmail] = useState("");
@@ -110,9 +116,9 @@ export default function LoginPage() {
     }
 
     supabase.auth.getSession().then(({ data }) => {
-      if (data.session) window.location.href = "/";
+      if (data.session) goHome();
     });
-  }, []);
+  }, [goHome]);
 
   // ログイン画面にアクセスした際に、前回のログインプロバイダを取得して表示する
   useEffect(() => {
@@ -152,7 +158,7 @@ export default function LoginPage() {
         if (error) throw error;
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.access_token) saveLastLoginProvider(session.access_token, "email");
-        window.location.href = "/";
+        goHome();
       } else if (mode === "signup") {
         const trimmedName = displayName.trim();
         if (!trimmedName) {
@@ -205,13 +211,13 @@ export default function LoginPage() {
       });
       if (error) throw error;
       if (data.session?.access_token) saveLastLoginProvider(data.session.access_token, "google");
-      window.location.href = "/";
+      goHome();
     } catch (e: any) {
       console.error("google id token sign-in failed", e);
       setMessage({ type: "error", text: toJapaneseAuthError(e.message ?? "") });
       setLoading(false);
     }
-  }, []);
+  }, [goHome]);
 
   // GISスクリプトを読み込み、公式ボタンを描画する
   useEffect(() => {
